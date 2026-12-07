@@ -141,8 +141,8 @@ Forwarder refresh operations return status only, without names or value lengths.
 
 At source 855da6e (broker a9319b9 / release059dd13), see [integrated security contracts](../docs/security-contracts.md)
 for disclosure and remaining gates. Optional operation approval_fields is preserved
-absent versus []; both visibly omit ALL arguments. Pointers explicitly disclose
-selected subtrees, not universally safe free text. No UI disclosure controls were
+absent versus []; the card shows every top-level argument either way. Pointers add
+nested values, not universally safe free text. No UI disclosure controls were
 added. The shared validator now rejects '*' anywhere; '/' is a valid empty key,
 empty root pointer invalid. Refresh needs ordinary grants; token revocation needs 12–64 lowercase hex.
 Policy changes invalidate pending approvals; manifest generation is rechecked at

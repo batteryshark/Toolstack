@@ -24,6 +24,7 @@ from .approval_summary import validate_fields
 # streamable-HTTP MCP client; "rest" -> generic REST forwarder. An unknown type is rejected
 # at load. Mirrors toolyard/config.py and admin/tool_authoring.py (independent packages).
 TOOL_TYPES = ("api", "mcp", "rest")
+REST_ENVELOPE = ("variables", "headers", "body")
 
 # A tool id is the routing key and a directory name; it must match this charset, and crucially
 # must NOT contain a dot. A policy spec is split on the FIRST dot into (tool, op) (see
@@ -45,6 +46,7 @@ class ToolOp:
     body_kind: str | None = None
     generation: str = ""
     approval_fields: tuple[str, ...] = ()
+    arguments: tuple[str, ...] = ()   # the only top-level argument names a caller may send
 
 
 class Registry:
@@ -95,6 +97,9 @@ class Registry:
                 raise ValueError(f"{toml_path}: invalid operation name")
             if name in ops:
                 raise ValueError(f"{toml_path}: duplicate operation {name!r}")
+            args = o.get("args", [])
+            if not isinstance(args, list) or not all(isinstance(a, dict) and isinstance(a.get("name"), str) for a in args):
+                raise ValueError(f"{toml_path}: operation {name!r} args must be tables with a name")
             rest_fields = {}
             if tool_type == "rest":
                 verb = o.get("verb")
@@ -117,7 +122,7 @@ class Registry:
             ops[o["name"]] = {
                 "risk": o.get("risk", "unknown"),
                 "description": o.get("description", ""),
-                "args": o.get("args", []),
+                "args": args,
                 "approval_fields": list(validate_fields(o.get("approval_fields", []))),
                 **rest_fields,
             }
@@ -192,6 +197,8 @@ class Registry:
             meta.get("verb"), meta.get("path_template"), meta.get("base_url_host"), meta.get("body_kind"),
             hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest(),
             tuple(meta.get("approval_fields", ())),
+            # A forwarded rest op takes the forwarder envelope whatever its descriptive args say.
+            REST_ENVELOPE if meta.get("verb") else tuple(a["name"] for a in meta["args"]),
         )
 
     def observation_fingerprint(self, root=None, tool_dirs=()) -> str:

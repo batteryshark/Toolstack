@@ -11,10 +11,10 @@ policy/deadline/claim; Nod is trusted, not independently verified against compro
 `/api/v1/requests/{request_id}/decision`. Dedupe uses persistent
 `toolstack:{installation_uuid}:{request_id}`, not a database integer alone.
 
-Cards show trusted operation metadata/destination, bounded allowlisted summary with
-visible omissions, Full request SHA-256 and Operation generation. Reason stays
-private. Absent/empty approval_fields visibly omit ALL arguments. Selected fields
-are deliberate disclosure, not universally secret-free input. Push redaction is
+Cards show trusted operation metadata/destination, a bounded summary of every
+top-level argument with visible omissions, Full request SHA-256 and Operation generation.
+Reason stays private. approval_fields adds nested values. Shown arguments
+are not universally secret-free input. Push redaction is
 requested, not a content classifier. See security contracts for pointer authoring.
 The shared validator rejects literal `*` anywhere, including literal-star keys;
 `/` remains valid and empty root pointer invalid. Admin preserves absent versus [].

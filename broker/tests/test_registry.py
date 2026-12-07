@@ -51,6 +51,17 @@ class FromToolsRoot(unittest.TestCase):
         self.assertEqual(op.port, 4502)
         self.assertEqual(op.type, "api")
 
+    def test_declared_argument_names_are_the_only_ones_accepted(self):
+        self.assertEqual(self.registry.lookup("media", "play").arguments, ())
+        tool_dir = Path(self.root) / "typed"
+        tool_dir.mkdir()
+        manifest = 'id = "typed"\n[entrypoint]\nport = 4503\n[[operations]]\nname = "go"\nargs = [%s]\n'
+        (tool_dir / "toolyard.toml").write_text(manifest % '{ name = "to" }, { name = "text" }')
+        self.assertEqual(Registry.from_tools_root(self.root).lookup("typed", "go").arguments, ("to", "text"))
+        (tool_dir / "toolyard.toml").write_text(manifest % '"to"')
+        with self.assertRaisesRegex(ValueError, "args must be tables with a name"):
+            Registry.from_tools_root(self.root)
+
     def test_unknown_op_is_none(self):
         self.assertIsNone(self.registry.lookup("media", "delete"))
 
@@ -141,6 +152,11 @@ class RestType(unittest.TestCase):
             '[[secrets]]\nname = "api_token"\nfield = "SUPER_SECRET_VALUE"\n'
         )
         return Registry.from_tools_root(self.tmp)
+
+    def test_forwarded_op_accepts_the_envelope_and_injected_refresh_its_own_args(self):
+        registry = self._load()
+        self.assertEqual(registry.lookup("kv", "get_item").arguments, ("variables", "headers", "body"))
+        self.assertEqual(registry.lookup("kv", "refresh_one").arguments, ("name",))
 
     def test_lookup_carries_rest_metadata_and_strips_base_url_to_host(self):
         op = self._load().lookup("kv", "get_item")

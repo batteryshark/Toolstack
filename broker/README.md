@@ -19,6 +19,7 @@ The authority boundary: the only address an agent can reach. See [../docs/compon
 - **`GET /v1/tools`** / **`GET /v1/tools/<tool>.<op>`**, discovery: the ops this
   caller may use (filtered by policy, with effect/risk/description), and one op's
   args on demand. Lets agents discover lazily instead of carrying schemas in context.
+  Those args are the only top-level arguments the broker accepts for the op.
 - **`POST /mcp`**, broker-native **MCP** (JSON-RPC, streamable HTTP): the same tools, auth,
   policy, approval, and audit as the HTTP action API, for agents that speak MCP. A `tools/call`
   maps to the same lifecycle as `POST /v1/actions`; resolution is poll-only (`tools/call`

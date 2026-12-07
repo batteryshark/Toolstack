@@ -107,9 +107,8 @@ class ApprovalFlow(BrokerTestCase):
         ctx, caller = self._setup(surface)
         lifecycle.submit(ctx, caller, "echo", "shout", {"body": {"dueDate": "2026-07-01"}}, CID)
         lifecycle.submit(ctx, caller, "echo", "shout", {"body": {"assignedTo": "bob"}}, "corr-2")
-        self.assertNotIn("2026-07-01", surface.opened[0].details)
-        self.assertNotIn("bob", surface.opened[1].details)
-        self.assertIn("ALL arguments omitted", surface.opened[0].details)
+        self.assertIn("2026-07-01", surface.opened[0].details)
+        self.assertIn("bob", surface.opened[1].details)
         self.assertNotEqual(surface.opened[0].request_digest, surface.opened[1].request_digest)
 
     def test_rest_review_card_carries_endpoint_template_not_values(self):

@@ -252,6 +252,7 @@ command = "{sys.executable} {Path(__file__).resolve()} tool"
 [[operations]]
 name = "check"
 risk = "read"
+args = [ {{ name = "destination" }}, {{ name = "credential" }}, {{ name = "unselected" }} ]
 approval_fields = ["/destination", "/credential"]
 [[operations]]
 name = "blocked"
@@ -371,7 +372,7 @@ field = "PROOF"
         nod_request, = listed
         card = json.dumps(nod_request)
         check('card omits private credential and reason', private not in card and reason not in card)
-        check('card preserves safe destination and visible omissions', 'safe-fixture-destination' in card and 'Fields outside configured pointers are omitted.' in card and '[MASKED]' in card)
+        check('card shows every argument and masks the credential', 'safe-fixture-destination' in card and 'omitted-fixture' in card and '[MASKED]' in card)
         check('no preapproval tool effect', not (temp / 'effects').exists())
         ref = nod_request['id']
         check('published Nod issued exact approval option pairs',
