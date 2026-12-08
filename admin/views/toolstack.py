@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..tool_sources import commit_label
+from ..tool_sources import PANEL_UPDATES_OFF, commit_label, panel_updates_off
 from ..toolstack_update import RESTART
 from .components import _alerts
 from .layout import _csrf_field, esc, page
@@ -53,6 +53,10 @@ def toolstack_view(*, user, csrf, running, checkout, main=None, result=None, err
                       f"{_csrf_field(csrf)}<input type='hidden' name='commit' value='{esc(main['commit'])}'>"
                       f"<button type='submit' class='primary'>Update to {esc(main['commit'][:7])}</button></form>")
 
+    if panel_updates_off():
+        body = (_alerts(None, error) + done + "<section><h2>Update Toolstack</h2>" + state
+                + f"<p>{esc(PANEL_UPDATES_OFF)}</p></section>")
+        return page("Update Toolstack", body, user=user, csrf=csrf, nav="toolstack")
     body = (
         _alerts(None, error) + done
         + "<section><h2>Update Toolstack</h2>" + state + found

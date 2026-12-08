@@ -870,6 +870,8 @@ def create_app() -> FastAPI:
             return redirect("/login")
         if not csrf_ok(request, await read_form(request)):
             return toolstack_page(request, user, error="Invalid CSRF token.")
+        if tool_sources.panel_updates_off():
+            return toolstack_page(request, user, error=tool_sources.PANEL_UPDATES_OFF)
         try:
             return toolstack_page(request, user, main=await work.run(toolstack_update.check))
         except ValueError as exc:
@@ -883,6 +885,8 @@ def create_app() -> FastAPI:
         data = await read_form(request)
         if not csrf_ok(request, data):
             return toolstack_page(request, user, error="Invalid CSRF token.")
+        if tool_sources.panel_updates_off():
+            return toolstack_page(request, user, error=tool_sources.PANEL_UPDATES_OFF)
         try:
             result = await work.run(toolstack_update.install, data.get("commit", ""))
         except ValueError as exc:

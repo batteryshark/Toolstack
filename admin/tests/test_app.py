@@ -387,6 +387,13 @@ class AdminApp(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(tomllib.loads(copied.read_text())["operations"]), 2)
 
+        # TOOLSTACK_PANEL_UPDATES=off: no Update button, and the tool and Toolstack updates refuse
+        with mock.patch.dict(os.environ, {"TOOLSTACK_PANEL_UPDATES": "off"}):
+            self.assertNotIn("/tools/weather/update-source", self.client.get("/tools").text)
+            for path in ("/tools/weather/update-source", "/toolstack/check", "/toolstack/update"):
+                r = self.client.post(path, data={"_csrf": csrf, "commit": "0" * 40})
+                self.assertIn("go through toolupdate, approved on Nod", r.text)
+
     def test_add_from_folder_without_manifest_guides_to_author(self):
         self._login()
         csrf = _csrf(self.client.get("/").text)
