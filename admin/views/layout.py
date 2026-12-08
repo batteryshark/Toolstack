@@ -19,7 +19,8 @@ def _csrf_field(csrf: str) -> str:
 
 _NAV_LINKS = (("/", "Dashboard", "dashboard"),
               ("/tools", "Tools", "tools"),
-              ("/config", "Config", "config"))
+              ("/config", "Config", "config"),
+              ("/toolstack", "Update Toolstack", "toolstack"))
 
 
 def page(title: str, body: str, *, user: str | None, csrf: str = "", nav: str = "") -> str:

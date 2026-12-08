@@ -26,7 +26,7 @@ from broker.registry import Registry
 from toolyard import openapi_import
 
 from . import (api, auth, broker_config, loginguard, settings, supervisor,
-               tool_authoring, tool_sources, toolyard_ops, views)
+               tool_authoring, tool_sources, toolstack_update, toolyard_ops, views)
 from .reconciler import RECONCILE_LOCK, start_reconciler_thread
 from .sps_link import SPSLink
 from .store_access import open_store
@@ -849,6 +849,49 @@ def create_app() -> FastAPI:
             f"Updated tool {views.esc(tool_id)} from its source: {views.esc(tool['commit_change'])}. "
             "Restart the broker if its entrypoint or operations changed." + (" Upstream secret declarations differ; local declarations were kept. Review them in Edit."
                                        if tool.get("secret_declarations_changed") else "")))
+
+    # --- update Toolstack itself (the checkout this panel runs from) ----------
+    def toolstack_page(request: Request, user: str, **shown) -> HTMLResponse:
+        return HTMLResponse(views.toolstack_view(
+            user=user, csrf=csrf_for(request), running=toolstack_update.RUNNING,
+            checkout=toolstack_update.head(), **shown))
+
+    @app.get("/toolstack")
+    async def toolstack(request: Request):
+        user = current_user(request)
+        if not user:
+            return redirect("/login")
+        return toolstack_page(request, user)
+
+    @app.post("/toolstack/check")
+    async def toolstack_check(request: Request):
+        user = current_user(request)
+        if not user:
+            return redirect("/login")
+        if not csrf_ok(request, await read_form(request)):
+            return toolstack_page(request, user, error="Invalid CSRF token.")
+        try:
+            return toolstack_page(request, user, main=await work.run(toolstack_update.check))
+        except ValueError as exc:
+            return toolstack_page(request, user, error=str(exc))
+
+    @app.post("/toolstack/update")
+    async def toolstack_install(request: Request):
+        user = current_user(request)
+        if not user:
+            return redirect("/login")
+        data = await read_form(request)
+        if not csrf_ok(request, data):
+            return toolstack_page(request, user, error="Invalid CSRF token.")
+        try:
+            result = await work.run(toolstack_update.install, data.get("commit", ""))
+        except ValueError as exc:
+            return toolstack_page(request, user, error=str(exc))
+        with open_store(broker_config.load()) as store:
+            operations.record_admin_event(store, user, "toolstack_updated", {
+                "was": result["was"]["commit"], "now": result["now"]["commit"],
+                "venv": result["venv"], "units": result["units"]})
+        return toolstack_page(request, user, result=result)
 
     # JSON operator API (bearer-token auth) for native / automation clients: same ops,
     # JSON face. See admin/api.py (T-029).
