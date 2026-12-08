@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from ..catalog_observation import target_verified
+from ..tool_sources import commit_label
 
 from .assets import _TOOL_EDITOR_JS
 from .components import _alerts
@@ -33,8 +34,11 @@ def tools_view(*, user, csrf, tools, tools_root, banner=None, error=None, catalo
             warning += " Stops then starts tool code; interrupts active calls. Requests are not replayed."
         confirmation = (f" data-confirm='{esc(('Restart ' if act == 'restart' else 'Start ') + tool_id + '?' + warning)}'"
                         if act in ("start", "restart") else "")
+        # The page script swaps the action's response into the document without changing the URL,
+        # so the server has to be told which list (everything, or this one tool) to send back.
+        focus = "<input type='hidden' name='focus' value='1'>" if focused else ""
         return (f"<form method='post' action='/toolyard/tools/{esc(tool_id)}/{act}' class='inline-form' data-mutation{confirmation}>"
-                f"{_csrf_field(csrf)}<button type='submit' class='{'primary' if primary else ''}'{d}>{esc(label)}</button></form>")
+                f"{_csrf_field(csrf)}{focus}<button type='submit' class='{'primary' if primary else ''}'{d}>{esc(label)}</button></form>")
 
     rows = ""
     for t in tools:
@@ -78,7 +82,8 @@ def tools_view(*, user, csrf, tools, tools_root, banner=None, error=None, catalo
                         f"<button type='submit' class='{'primary' if focused and alive else ''}'>Register with broker…</button></form>")
         rows += (
             "<tr>"
-            f"<td><a href='/tools?tool={esc(t['id'])}'><strong>{esc(t['id'])}</strong></a></td>"
+            f"<td><a href='/tools?tool={esc(t['id'])}'><strong>{esc(t['id'])}</strong></a>"
+            f"<div class='muted'>commit {esc(commit_label(t.get('source')))}</div></td>"
             f"<td>{esc(t['port'])}</td>"
             f"<td><span class='pill {cls}'>{esc(state)}</span><div class='muted'>{registration}</div></td>"
             f"<td><code>{esc(t.get('path', ''))}</code></td>"

@@ -57,6 +57,13 @@ Private umask/directories do not isolate processes sharing the same uid.
 
 ## Updates, backup and restore
 
+The admin panel's **Update Toolstack** page shows the commit the panel is running, fetches
+`origin main`, and checks out exactly the commit it showed (detached), refusing if main has
+moved since or the checkout has local changes. It refreshes `admin/.venv` when what pip
+installs changed. It runs as the service user and restarts nothing: it prints what to run,
+normally `sudo systemctl restart toolstack-sps toolstack-admin`, plus `sudo deploy/install.sh`
+first when a unit template changed. It takes no SQLite snapshot.
+
 `redeploy-toolstack` snapshots SQLite with the SQLite backup API before restarting
 services (seven snapshots retained). These contain sensitive arguments/results;
 directories are private and copies need equivalent protection. A SQLite snapshot

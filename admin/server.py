@@ -26,7 +26,7 @@ from broker.registry import Registry
 from toolyard import openapi_import
 
 from . import (api, auth, broker_config, loginguard, settings, supervisor,
-               tool_authoring, tool_sources, toolyard_ops, views)
+               tool_authoring, tool_sources, toolstack_update, toolyard_ops, views)
 from .reconciler import RECONCILE_LOCK, start_reconciler_thread
 from .sps_link import SPSLink
 from .store_access import open_store
@@ -200,9 +200,12 @@ def create_app() -> FastAPI:
         which `toolyard.config.load` now rejects). Every tool route goes through this so a
         single bad tool degrades to an error banner instead of a 500."""
         try:
-            return toolyard_ops.list_tools(config.tools_root, config.tool_dirs), None
+            tools = toolyard_ops.list_tools(config.tools_root, config.tool_dirs)
         except Exception as exc:
             return [], f"Could not read tools: {exc}"
+        for t in tools:  # the source sidecar: the Update button and the installed commit
+            t["source"] = tool_sources.read_source(t["path"])
+        return tools, None
 
     # --- auth -----------------------------------------------------------------
     @app.get("/login")
@@ -588,8 +591,6 @@ def create_app() -> FastAPI:
             return redirect("/login")
         config = broker_config.load()
         tools, error = safe_list_tools(config)
-        for t in tools:  # attach the source sidecar so updatable tools get an Update button
-            t["source"] = tool_sources.read_source(t["path"])
         from .catalog_observation import observe_catalog
         catalog = await work.run(observe_catalog, config)
         selected = request.query_params.get('tool')
@@ -608,11 +609,15 @@ def create_app() -> FastAPI:
         config = broker_config.load()
         events = {"start": "tool_started", "stop": "tool_stopped", "restart": "tool_restarted"}
 
+        # Answer with the list the operator acted from: all tools, or the one-tool view.
+        focused = data.get("focus") == "1"
+
         def tools_error(msg: str, unknown=False) -> HTMLResponse:
             tools, _ = safe_list_tools(config)
             return HTMLResponse(views.tools_view(
-                user=user, csrf=csrf_for(request), tools=[t for t in tools if t['id'] == tool_id],
-                tools_root=config.tools_root, error=msg, focused=True, broker_port=config.port,
+                user=user, csrf=csrf_for(request),
+                tools=[t for t in tools if t['id'] == tool_id] if focused else tools,
+                tools_root=config.tools_root, error=msg, focused=focused, broker_port=config.port,
                 mutation_outcome='unknown' if unknown else None))
 
         if not csrf_ok(request, data):
@@ -630,7 +635,7 @@ def create_app() -> FastAPI:
                 operations.record_admin_event(store, user, events[action], {"tool": tool_id})
         except Exception:
             return tools_error(f"{tool_id} · {action} outcome unknown. Refresh state before another action; nothing was replayed.", unknown=True)
-        return redirect(f"/tools?tool={quote(tool_id, safe='')}")
+        return redirect(f"/tools?tool={quote(tool_id, safe='')}" if focused else "/tools")
 
     # --- tool authoring (write/edit toolyard.toml) ----------------------------
     @app.get("/tools/new")
@@ -838,11 +843,55 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             return render_dashboard(request, user, error=str(exc))
         with open_store(config) as store:
-            operations.record_admin_event(store, user, "tool_updated", {"tool": tool_id, "dir": tool["path"]})
+            operations.record_admin_event(store, user, "tool_updated", {
+                "tool": tool_id, "dir": tool["path"], "commit": tool["commit"]})
         return render_dashboard(request, user, banner=(
-            f"Updated tool {views.esc(tool_id)} from its source. Restart the broker if its entrypoint "
-            "or operations changed." + (" Upstream secret declarations differ; local declarations were kept. Review them in Edit."
+            f"Updated tool {views.esc(tool_id)} from its source: {views.esc(tool['commit_change'])}. "
+            "Restart the broker if its entrypoint or operations changed." + (" Upstream secret declarations differ; local declarations were kept. Review them in Edit."
                                        if tool.get("secret_declarations_changed") else "")))
+
+    # --- update Toolstack itself (the checkout this panel runs from) ----------
+    def toolstack_page(request: Request, user: str, **shown) -> HTMLResponse:
+        return HTMLResponse(views.toolstack_view(
+            user=user, csrf=csrf_for(request), running=toolstack_update.RUNNING,
+            checkout=toolstack_update.head(), **shown))
+
+    @app.get("/toolstack")
+    async def toolstack(request: Request):
+        user = current_user(request)
+        if not user:
+            return redirect("/login")
+        return toolstack_page(request, user)
+
+    @app.post("/toolstack/check")
+    async def toolstack_check(request: Request):
+        user = current_user(request)
+        if not user:
+            return redirect("/login")
+        if not csrf_ok(request, await read_form(request)):
+            return toolstack_page(request, user, error="Invalid CSRF token.")
+        try:
+            return toolstack_page(request, user, main=await work.run(toolstack_update.check))
+        except ValueError as exc:
+            return toolstack_page(request, user, error=str(exc))
+
+    @app.post("/toolstack/update")
+    async def toolstack_install(request: Request):
+        user = current_user(request)
+        if not user:
+            return redirect("/login")
+        data = await read_form(request)
+        if not csrf_ok(request, data):
+            return toolstack_page(request, user, error="Invalid CSRF token.")
+        try:
+            result = await work.run(toolstack_update.install, data.get("commit", ""))
+        except ValueError as exc:
+            return toolstack_page(request, user, error=str(exc))
+        with open_store(broker_config.load()) as store:
+            operations.record_admin_event(store, user, "toolstack_updated", {
+                "was": result["was"]["commit"], "now": result["now"]["commit"],
+                "venv": result["venv"], "units": result["units"]})
+        return toolstack_page(request, user, result=result)
 
     # JSON operator API (bearer-token auth) for native / automation clients: same ops,
     # JSON face. See admin/api.py (T-029).

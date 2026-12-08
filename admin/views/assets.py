@@ -128,7 +128,7 @@ document.addEventListener('DOMContentLoaded',function(){
         const refresh=document.createElement('a');refresh.className='button';
         const path=new URL(form.action).pathname, target=form.querySelector('[name=catalog_target]');
         refresh.href=target?'/tools?tool='+encodeURIComponent(target.value):
-          path.startsWith('/toolyard/tools/')?'/tools?tool='+encodeURIComponent(decodeURIComponent(path.split('/')[3])):
+          path.startsWith('/toolyard/tools/')&&form.querySelector('[name=focus]')?'/tools?tool='+encodeURIComponent(decodeURIComponent(path.split('/')[3])):
           path.startsWith('/callers/')?'/#callers':path.startsWith('/audit/')?'/#audit':'/tools';
         refresh.textContent='Refresh state';status.after(refresh);
       }finally{clearTimeout(timer);inFlight=false;}
