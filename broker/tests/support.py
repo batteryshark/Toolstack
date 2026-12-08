@@ -55,8 +55,12 @@ class FakeSurface:
         self._state = SurfaceState(outcome, approver, note, decided_at)
 
 
+# Every fake op declares the argument names these tests send; the broker refuses any other.
+ARGS = ("m", "msg", "a", "b", "body", "action", "value", "danger", "secret", "private", "fake")
+
+
 def make_registry(tools: dict | None = None, port: int = 4600, tool_type: str = "api",
-                  rest_meta: dict | None = None) -> Registry:
+                  rest_meta: dict | None = None, args: tuple = ARGS) -> Registry:
     """Build a Registry from the friendly shape {tool: {op: risk}}. ``tool_type`` sets the
     transport for all tools."""
     catalog = {}
@@ -65,7 +69,7 @@ def make_registry(tools: dict | None = None, port: int = 4600, tool_type: str = 
         catalog[tool] = {
             "port": port,
             "type": tool_type,
-            "ops": {op: {"risk": risk, "description": "", "args": [], **meta}
+            "ops": {op: {"risk": risk, "description": "", "args": [{"name": a} for a in args], **meta}
                     for op, risk in ops.items()},
         }
     return Registry(catalog)

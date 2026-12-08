@@ -39,7 +39,13 @@ Generation binding is not executable-code immutability or hostile-host protectio
 
 ## Approval authoring and disclosure
 
-Optional per-operation `approval_fields` selects from the arguments object:
+The broker refuses, before approval and before dispatch, any top-level argument an
+operation's `args` does not declare (`invalid`, `undeclared_argument`). A forwarded
+REST operation accepts only the envelope `variables`, `headers` and `body`. Nested
+values are the tool's to check.
+
+Every top-level argument is shown on the card. Optional per-operation
+`approval_fields` adds nested values, listed first:
 
 ```toml
 [[operations]]
@@ -51,21 +57,20 @@ Use at most 32 unique non-root RFC6901 pointers, each at most 256 characters;
 only `~0` and `~1` escapes, canonical nonnegative array indices. `/` selects an
 empty key; `''` is invalid root. The sole `validate_fields` validator, also imported
 by admin, rejects `*` ANYWHERE, including literal-star keys and `/a/*`.
-Admin preserves absence versus `[]`; **both visibly omit
-ALL arguments**. No disclosure is added automatically by the editor.
+Admin preserves absence versus `[]`; both show the top-level arguments only.
 
-Selected subtrees are deliberate operator disclosure. Sensitive-name masking is
-not a universal classifier: selected ordinary strings/keys may disclose secrets.
+Argument values therefore reach the approval surface by default. Sensitive-name masking is
+not a universal classifier: ordinary strings/keys may disclose secrets.
 Do not promise safe arbitrary free-text containers. Summaries label omissions,
 masking, missing fields and truncation; strings cap at 256 characters, collections
 at 16 entries and nesting at 4 levels; field names longer than 64 characters are
-omitted/masked. Each selected entry is limited to 1,000 canonical characters and
-the selected-entry list to 3,600, reserving room for the envelope and omission
+omitted/masked. Each entry is limited to 1,000 canonical characters and
+the entry list to 3,600, reserving room for the envelope and omission
 counts. Oversized values get omission labels where space permits; a large early
 field does not automatically suppress later small fields.
 REST `body` is an opaque string, not automatically JSON-decoded for pointers.
-Approvers do not see a complete request and cannot be said to approve omitted facts
-with full information.
+Approvers see every argument name but not always every value: a masked, truncated
+or size-omitted value is labelled, and they cannot be said to approve it with full information.
 
 Reason/justification is always private, never shown to Nod; audit records only
 `reason_provided`. Full-request SHA-256 binds canonical private action (complete

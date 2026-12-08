@@ -26,6 +26,28 @@ class Submit(BrokerTestCase):
         self.assertEqual(out.result, {"echoed": {"msg": "hi"}})
         self.assertEqual(ctx.store.request(out.request_id)["status"], "completed")
 
+    def test_undeclared_argument_is_refused_before_approval_and_dispatch(self):
+        ctx, caller = self._setup(catalog={"echo": {"say": "low", "shout": "low"}},
+                                  allow=["echo.say"], review=["echo.shout"])
+        for op in ("say", "shout"):
+            out = lifecycle.submit(ctx, caller, "echo", op, {"m": "hi", "extra": "smuggled"}, CID)
+            self.assertEqual((out.status, out.error), (lifecycle.INVALID, "undeclared_argument"))
+            self.assertNotIn("extra", out.detail)
+            self.assertIsNone(ctx.store.request(out.request_id)["arguments_json"])
+        self.assertEqual(ctx.surface.opened, [])
+        self.assertEqual(ctx.runtime.calls, [])
+
+    def test_request_parked_with_an_undeclared_argument_is_refused_at_dispatch(self):
+        ctx, caller = self._setup(catalog={"echo": {"shout": "low"}}, review=["echo.shout"])
+        parked = lifecycle.submit(ctx, caller, "echo", "shout", {"m": "hi"}, CID)
+        ctx.registry._catalog["echo"]["ops"]["shout"]["args"] = []
+        tool_op = ctx.registry.lookup("echo", "shout")
+        ctx.store.update_request(parked.request_id, status="executing")
+        out = lifecycle.execute_request(ctx, parked.request_id, "echo", "shout", {"m": "hi"}, CID, "hermes",
+                                        claimed_op=tool_op)
+        self.assertEqual((out.status, out.error), (lifecycle.INVALID, "undeclared_argument"))
+        self.assertEqual(ctx.runtime.calls, [])
+
     def test_default_deny(self):
         # tool is registered, but the caller's policy does not grant it
         ctx, caller = self._setup(catalog={"echo": {"say": "low"}}, allow=[])

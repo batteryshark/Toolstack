@@ -1,6 +1,7 @@
-"""Allowlisted approval presentation, not a claim that arbitrary text is secret-free.
+"""Bounded approval presentation, not a claim that arbitrary text is secret-free.
 
-Pointers are RFC6901 paths relative to arguments. Justification is NEVER shown.
+Every top-level argument is shown. Pointers are RFC6901 paths relative to arguments
+and add nested values. Justification is NEVER shown.
 The complete canonical action is private state; only its digest reaches Nod.
 """
 import hashlib
@@ -64,9 +65,11 @@ def _mask(value, depth=0):
 def summarize(arguments, fields):
     entries = []
     size_omitted = 0
-    omissions = ["Fields outside configured pointers are omitted.", "Agent justification is omitted."]
-    if not fields:
-        omissions.insert(0, "ALL arguments omitted: no approval_fields configured.")
+    omissions = ["Agent justification is omitted."]
+    # Configured pointers first (they may pick out nested values), then every other
+    # top-level argument: nothing that will be forwarded is left off the card.
+    top = ["/" + name.replace("~", "~0").replace("/", "~1") for name in arguments]
+    fields = list(fields) + [p for p in top if p not in fields]
     for pointer in fields:
         parts = [p.replace("~1", "/").replace("~0", "~") for p in pointer[1:].split("/")]
         value = arguments
@@ -90,8 +93,8 @@ def summarize(arguments, fields):
         if len(canonical(entries + [entry])) <= 3600:
             entries.append(entry)
     if size_omitted:
-        omissions.append(f"Configured fields: {len(fields)}; values shown: {len(fields)-size_omitted}; "
+        omissions.append(f"Fields: {len(fields)}; values shown: {len(fields)-size_omitted}; "
                          f"omitted for summary size: {size_omitted} (labels included where space permits).")
         if size_omitted == len(fields):
-            omissions.append("ALL configured field values omitted: summary size limit; 0 shown.")
+            omissions.append("ALL field values omitted: summary size limit; 0 shown.")
     return canonical({"selected_fields": entries, "omissions": omissions})

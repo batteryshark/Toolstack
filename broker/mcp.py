@@ -63,9 +63,8 @@ def _input_schema(args: list) -> dict:
                             "description": a.get("description", "")}
         if a.get("required"):
             required.append(a["name"])
-    if not props:
-        return {"type": "object"}  # permissive: the tool validates
-    schema = {"type": "object", "properties": props}
+    # The broker refuses any argument not declared here.
+    schema = {"type": "object", "properties": props, "additionalProperties": False}
     if required:
         schema["required"] = required
     return schema

@@ -38,8 +38,8 @@ class Summary(BrokerTestCase):
             arguments = {p[1:]: ['x' * 256] * 16 for p in fields}
             text = summarize(arguments, fields)
             self.assertLessEqual(len(text), 4000)
-            self.assertIn('ALL configured field values omitted', text)
-            self.assertIn('Configured fields: 32; values shown: 0', text)
+            self.assertIn('ALL field values omitted', text)
+            self.assertIn('Fields: 32; values shown: 0', text)
             self.assertIn('omitted for summary size: 32', text)
             self.assertNotIn('Additional configured', text)
             self.assertTrue(all(e['value'] == '[OMITTED: summary size limit]'
@@ -53,8 +53,15 @@ class Summary(BrokerTestCase):
         self.assertLessEqual(len(text), 4000)
         self.assertIn('omitted for summary size:', text)
         self.assertNotIn('fake-private', text)
-        masked = json.loads(summarize(args, ['/password', '/reason']))['selected_fields']
+        masked = json.loads(summarize(args, ['/password', '/reason']))['selected_fields'][:2]
         self.assertEqual([e['value'] for e in masked], ['[MASKED]', '[MASKED]'])
+
+    def test_every_top_level_argument_is_shown_after_configured_pointers(self):
+        shown = json.loads(summarize({"a/b": 1, "body": {"title": "t"}, "token": "fake"}, ["/body/title"]))
+        self.assertEqual(shown["selected_fields"], [
+            {"field": "/body/title", "value": "t"}, {"field": "/a~1b", "value": 1},
+            {"field": "/body", "value": {"title": "t"}}, {"field": "/token", "value": "[MASKED]"}])
+        self.assertEqual(shown["omissions"], ["Agent justification is omitted."])
 
     def test_recursive_short_secret_masks_but_hostname_survives(self):
         text = summarize({"destination": "api.example.com", "body": {
@@ -76,7 +83,8 @@ class Summary(BrokerTestCase):
         first = lifecycle.submit(ctx, caller, "fake", "send", {"danger": "x" * 10000 + "decisive"}, "a", reason="short-password")
         second = lifecycle.submit(ctx, caller, "fake", "send", {"danger": "x" * 10000 + "different"}, "b", reason="other")
         card = ctx.surface.opened[0]
-        self.assertIn("ALL arguments omitted", card.details)
+        self.assertIn('"field":"/danger"', card.details)
+        self.assertIn("TRUNCATED", card.details)   # the tail past 256 characters is cut, visibly
         self.assertNotIn("decisive", card.details)
         self.assertNotIn("short-password", repr(card))
         self.assertIsNone(card.justification)

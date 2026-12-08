@@ -111,6 +111,10 @@ def _submit(ctx, caller, tool, op, arguments, correlation_id, reason, idempotenc
                      request_id=request_id, details={"tool": tool, "op": op})
         return Outcome(DENIED, request_id=request_id, reason="policy")
 
+    undeclared = _refuse_undeclared(ctx, request_id, tool_op, arguments)
+    if undeclared:
+        return undeclared
+
     if tool_op.type == "rest":
         from .gateway import _validate_rest_arguments
         invalid = _validate_rest_arguments(tool_op, arguments)
@@ -131,6 +135,16 @@ def _submit(ctx, caller, tool, op, arguments, correlation_id, reason, idempotenc
     if not ctx.store.claim_received(request_id, current_op.generation if current_op else None, caller, req["request_digest"]):
         return _outcome_from_request(ctx.store.request(request_id))
     return execute_request(ctx, request_id, tool, op, arguments, correlation_id, caller.name, claimed_op=current_op)
+
+
+def _refuse_undeclared(ctx, request_id, tool_op, arguments):
+    """An argument the manifest does not declare never reaches the approver or the tool.
+    Checked at submit, and again at dispatch for a request parked before this rule."""
+    if set(arguments) <= set(tool_op.arguments):
+        return None
+    ctx.store.update_request(request_id, status="invalid", error="undeclared_argument", arguments_json=None)
+    return Outcome(INVALID, request_id=request_id, error="undeclared_argument",
+                   detail="this operation accepts: " + (", ".join(tool_op.arguments) or "no arguments"))
 
 
 def _open_approval(ctx, request_id, caller_name, tool, op, tool_op, arguments, correlation_id,
@@ -177,6 +191,9 @@ def execute_request(ctx, request_id, tool, op, arguments, correlation_id, caller
         audit.record("runtime", "execution_failed", FAILED, correlation_id,
                      request_id=request_id, details={"tool": tool, "op": op, "error": "unregistered"})
         return Outcome(FAILED, request_id=request_id, error="tool_unavailable")
+    undeclared = _refuse_undeclared(ctx, request_id, tool_op, arguments)
+    if undeclared:
+        return undeclared
 
     audit.record("runtime", "execution_started", "accepted", correlation_id,
                  request_id=request_id, details={"tool": tool, "op": op})

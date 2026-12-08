@@ -471,7 +471,7 @@ def acceptance(root, origins, wheel):
         command = shlex.quote(sys.executable) + ' -I ' + shlex.quote(helper) + ' --tool'
         manifest = toolpath / 'toolyard.toml'
         manifest.write_text('id = "slice"\ntype = "api"\n[entrypoint]\nport = ' + str(tp)
-            + '\ncommand = ' + json.dumps(command) + '\n[[operations]]\nname = "check"\nrisk = "read"\napproval_fields = ["/destination", "/credential"]\n[[operations]]\nname = "blocked"\nrisk = "read"\n[[secrets]]\nname = "proof"\nfield = "PROOF"\n')
+            + '\ncommand = ' + json.dumps(command) + '\n[[operations]]\nname = "check"\nrisk = "read"\nargs = [ { name = "destination" }, { name = "credential" } ]\napproval_fields = ["/destination", "/credential"]\n[[operations]]\nname = "blocked"\nrisk = "read"\n[[secrets]]\nname = "proof"\nfield = "PROOF"\n')
         runner_env = {'TOOLSTACK_SPS_ENV': str(config), 'TOOLSTACK_SPS_VERIFY': 'true',
                       'TOOLSTACK_TOOLYARD_CHANNEL_STATE': str(root / 'channels.json'), 'TOOLSTACK_BROKER_HOST': '127.0.0.1'}
         os.environ.update(runner_env)

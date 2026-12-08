@@ -120,6 +120,11 @@ class RestEnvelopeValidation(BrokerTestCase):
         return handle("POST", "/v1/actions/jira.login", _bearer(self.token),
                       {"arguments": arguments}, self.ctx)
 
+    def test_argument_outside_the_rest_envelope_is_refused(self):
+        r = self._post({"body": "{}", "url": "https://elsewhere.example.test"})
+        self.assertEqual((r.status, r.body["error"]), (400, "undeclared_argument"))
+        self.assertEqual(self.ctx.runtime.calls, [])
+
     def test_text_body_required_and_must_be_string(self):
         self.assertEqual(self._post({}).status, 400)
         r = self._post({"body": {"not": "string"}})
