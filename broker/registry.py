@@ -47,6 +47,7 @@ class ToolOp:
     generation: str = ""
     approval_fields: tuple[str, ...] = ()
     arguments: tuple[str, ...] = ()   # the only top-level argument names a caller may send
+    declared: tuple[tuple[str, str | None, bool], ...] = ()   # (name, type, required) per manifest arg
 
 
 class Registry:
@@ -199,6 +200,8 @@ class Registry:
             tuple(meta.get("approval_fields", ())),
             # A forwarded rest op takes the forwarder envelope whatever its descriptive args say.
             REST_ENVELOPE if meta.get("verb") else tuple(a["name"] for a in meta["args"]),
+            () if meta.get("verb") else tuple((a["name"], a.get("type"), a.get("required") is True)
+                                              for a in meta["args"]),
         )
 
     def observation_fingerprint(self, root=None, tool_dirs=()) -> str:
