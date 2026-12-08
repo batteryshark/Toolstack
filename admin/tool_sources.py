@@ -30,6 +30,16 @@ _IGNORE = shutil.ignore_patterns(".git", "__pycache__", "*.pyc", SIDECAR)
 _GIT_URL_RE = re.compile(r"^(https?://|git@|ssh://)")
 
 
+# TOOLSTACK_PANEL_UPDATES=off (admin.env) turns off the panel's Update, for tools and for Toolstack, on a
+# deployment whose code changes only through an approved path of its own.
+PANEL_UPDATES_OFF = ("The panel's updates are off on this deployment (TOOLSTACK_PANEL_UPDATES=off): code changes "
+                     "go through its own approved path.")
+
+
+def panel_updates_off() -> bool:
+    return os.environ.get("TOOLSTACK_PANEL_UPDATES", "").strip().lower() == "off"
+
+
 class NoManifest(Exception):
     """The source folder has no toolyard.toml: it's code, not yet a tool. The caller decides
     whether to author a manifest for it (a separate flow) rather than treating this as an error."""
@@ -158,6 +168,8 @@ def update(dir_path: str | Path) -> dict:
     ``{id, type, description, path}``. Raises ``NoManifest`` (source lost its manifest) or
     ``ValueError`` (not added via TSR / source gone / id changed / broken). A github source is
     re-cloned (third-party code, still never executed here)."""
+    if panel_updates_off():
+        raise ValueError(PANEL_UPDATES_OFF)
     dest = Path(dir_path)
     source = read_source(dest)
     if not source:

@@ -37,6 +37,24 @@ class Submit(BrokerTestCase):
         self.assertEqual(ctx.surface.opened, [])
         self.assertEqual(ctx.runtime.calls, [])
 
+    def test_missing_or_mistyped_argument_is_refused_before_approval_and_dispatch(self):
+        ctx, caller = self._setup(catalog={"echo": {"shout": "low"}}, review=["echo.shout"])
+        ctx.registry._catalog["echo"]["ops"]["shout"]["args"] = [
+            {"name": "host", "type": "string", "required": True},
+            {"name": "hours", "type": "integer", "required": True},
+            {"name": "note", "type": "string"}]
+        for arguments, error, named in (({"host": "mac"}, "missing_argument", "hours"),
+                                        ({"host": "mac", "hours": "24"}, "invalid_argument", "hours"),
+                                        ({"host": "mac", "hours": True}, "invalid_argument", "hours"),
+                                        ({"host": "mac", "hours": 24, "note": 5}, "invalid_argument", "note")):
+            out = lifecycle.submit(ctx, caller, "echo", "shout", arguments, CID)
+            self.assertEqual((out.status, out.error), (lifecycle.INVALID, error))
+            self.assertIn(named, out.detail)
+            self.assertEqual(ctx.store.request(out.request_id)["status"], "invalid")
+        self.assertEqual(ctx.surface.opened, [])
+        out = lifecycle.submit(ctx, caller, "echo", "shout", {"host": "mac", "hours": 24, "note": None}, CID)
+        self.assertEqual(out.status, lifecycle.PENDING)
+
     def test_request_parked_with_an_undeclared_argument_is_refused_at_dispatch(self):
         ctx, caller = self._setup(catalog={"echo": {"shout": "low"}}, review=["echo.shout"])
         parked = lifecycle.submit(ctx, caller, "echo", "shout", {"m": "hi"}, CID)

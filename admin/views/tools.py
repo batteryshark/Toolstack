@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from ..catalog_observation import target_verified
-from ..tool_sources import commit_label
+from ..tool_sources import commit_label, panel_updates_off
 
 from .assets import _TOOL_EDITOR_JS
 from .components import _alerts
@@ -53,7 +53,7 @@ def tools_view(*, user, csrf, tools, tools_root, banner=None, error=None, catalo
         alive = t["alive"]
         update = ""
         src = t.get("source")
-        if src:
+        if src and not panel_updates_off():
             origin = esc(src.get("url") or src.get("source") or src.get("type", "source"))
             update = (
                 f"<form method='post' action='/tools/{esc(t['id'])}/update-source' class='inline-form' "
