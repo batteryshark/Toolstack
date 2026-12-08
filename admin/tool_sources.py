@@ -32,7 +32,8 @@ _GIT_URL_RE = re.compile(r"^(https?://|git@|ssh://)")
 
 # TOOLSTACK_PANEL_UPDATES=off (admin.env) turns off the panel's Update, for tools and for Toolstack, on a
 # deployment whose code changes only through an approved path of its own.
-PANEL_UPDATES_OFF = "Updates on this deployment go through toolupdate, approved on Nod."
+PANEL_UPDATES_OFF = ("The panel's updates are off on this deployment (TOOLSTACK_PANEL_UPDATES=off): code changes "
+                     "go through its own approved path.")
 
 
 def panel_updates_off() -> bool:
