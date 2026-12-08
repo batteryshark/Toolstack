@@ -3,7 +3,7 @@
 The native app and Docker deployments can't reference arbitrary host paths at run time, so
 "adding" a tool COPIES its folder into the broker's ``tools_root`` (where it is auto-discovered).
 A small ``.tsr-source.json`` sidecar records where it came from (a local path or a git repo) so
-the tool can be re-synced later ("Update").
+the tool can be re-synced later ("Update"), and which commit of that source is installed.
 
 Secret *values* are never involved here: only the tool's files and its manifest. The manifest
 must already exist in the source folder; authoring one for a code-only folder is a separate flow.
@@ -56,7 +56,8 @@ def add_from_path(source: str, tools_root: str, existing_ids=(), *, confirm_secr
     if src.resolve() == root.resolve() or root.resolve() in src.resolve().parents:
         # otherwise discover() could list both the source and the copy as the same tool
         raise ValueError("source folder is inside the tools dir; choose a folder outside it")
-    return _ingest(src, root, existing_ids, {"type": "path", "source": str(src.resolve())},
+    return _ingest(src, root, existing_ids,
+                   {"type": "path", "source": str(src.resolve()), **git_head(src)},
                    confirm_secret_items=confirm_secret_items)
 
 
@@ -75,7 +76,7 @@ def add_from_github(repo: str, tools_root: str, existing_ids=(), *,
     with tempfile.TemporaryDirectory(prefix="tsr-clone-") as tmp:
         tool_dir = _clone_into(Path(tmp), url, branch, sub)
         return _ingest(tool_dir, Path(tools_root), existing_ids,
-                       {"type": "github", "url": url, "subdir": sub, "ref": branch},
+                       {"type": "github", "url": url, "subdir": sub, "ref": branch, **git_head(tool_dir)},
                        confirm_secret_items=confirm_secret_items)
 
 
@@ -100,10 +101,7 @@ def _clone_into(tmp: Path, url: str, branch: str, sub: str) -> Path:
         cmd += [f"--branch={branch}"]   # '=' binds the value, so a ref can't be read as a flag
     cmd += ["--", url, str(clone)]   # '--' so a URL like '--upload-pack=...' can't be read as a flag
     try:
-        # No tty/credential/host-key prompts: fail fast instead of blocking a request.
-        subprocess.run(cmd, capture_output=True, timeout=120, check=True,
-                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0",
-                            "GIT_SSH_COMMAND": "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes"})
+        subprocess.run(cmd, capture_output=True, timeout=120, check=True, env=git_env())
     except subprocess.TimeoutExpired:
         raise ValueError("git clone timed out")
     except subprocess.CalledProcessError as exc:
@@ -115,6 +113,43 @@ def _clone_into(tmp: Path, url: str, branch: str, sub: str) -> Path:
     if not tool_dir.is_dir():
         raise ValueError(f"subdir not found in the repo: {sub or '.'}")
     return tool_dir
+
+
+def git_env() -> dict:
+    """No tty/credential/host-key prompts: git fails fast instead of blocking a request."""
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0",
+            "GIT_SSH_COMMAND": "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes"}
+
+
+_COMMIT_KEYS = ("commit", "commit_date", "commit_dirty")
+
+
+def git_head(tool_dir: Path) -> dict:
+    """The commit a tool's files are being copied from: ``{commit, commit_date}`` (full hash, ISO
+    committer date) when ``tool_dir`` is in a git checkout, else ``{}`` so nothing is recorded.
+    ``commit_dirty`` marks a path source whose folder differs from that commit (uncommitted or
+    untracked files get copied too), so the panel doesn't claim a commit the files don't match."""
+    def git(*args) -> str:
+        return subprocess.run(["git", "-C", str(tool_dir), *args], capture_output=True, text=True,
+                              timeout=30, check=True, env=git_env()).stdout
+    try:
+        if not git("ls-files", "--", ".").strip():
+            return {}   # an untracked folder that merely sits inside someone's checkout
+        commit, date = git("log", "-1", "--format=%H%n%cI").split()
+        head = {"commit": commit, "commit_date": date}
+        if git("status", "--porcelain", "--", ".").strip():
+            head["commit_dirty"] = True
+        return head
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}   # no git, not a checkout, no commits yet, or a checkout git won't read
+
+
+def commit_label(source: dict | None) -> str:
+    """``1a2b3c4 (2026-12-08)`` for a recorded source commit, or ``unknown``."""
+    if not source or not source.get("commit"):
+        return "unknown"
+    return (f"{source['commit'][:7]} ({source.get('commit_date', '')[:10]})"
+            + (" + uncommitted changes" if source.get("commit_dirty") else ""))
 
 
 def update(dir_path: str | Path) -> dict:
@@ -144,6 +179,9 @@ def update(dir_path: str | Path) -> dict:
         manifest_files.validate(new_dir)
         if not (new_dir / "toolyard.toml").exists():
             raise NoManifest(str(new_dir))
+        was = commit_label(source)
+        source = {k: v for k, v in source.items() if k not in _COMMIT_KEYS} | git_head(new_dir)
+        now = commit_label(source)
         merged = tool_authoring.read(new_dir)   # upstream operations + entrypoint
         # the managed dir is named by id (_ingest: root/<id>), so this guards against the source
         # silently becoming a different tool under the same folder.
@@ -162,6 +200,9 @@ def update(dir_path: str | Path) -> dict:
         _swap_in_place(dest, new_dir, merged, source)
     td = load_tool(dest / "toolyard.toml")
     return {"id": td.id, "type": td.type, "description": td.description, "path": str(dest),
+            "commit": source.get("commit"), "commit_date": source.get("commit_date"),
+            "commit_change": ("no commit recorded (the source is not a git checkout)" if now == "unknown"
+                              else f"already at {now}" if was == now else f"was {was}, now {now}"),
             "secret_declarations_changed": upstream_secrets != local["secrets"],
             "secret_declarations": {"kept": local["secrets"], "upstream": upstream_secrets}}
 

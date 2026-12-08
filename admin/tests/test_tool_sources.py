@@ -135,6 +135,8 @@ class AddFromGithub(unittest.TestCase):
     def _fake_clone(self, *, with_subdir: bool):
         """Return a subprocess.run stand-in that 'clones' by populating the dest dir."""
         def run(cmd, *a, **k):
+            if "clone" not in cmd:                     # git_head asking: the fake clone has no .git
+                raise subprocess.CalledProcessError(128, cmd)
             dest = Path(cmd[-1])                       # `git clone ... -- <url> <dest>`
             target = dest / "sub" if with_subdir else dest
             target.mkdir(parents=True)
@@ -185,6 +187,8 @@ class AddFromGithub(unittest.TestCase):
         # token), and the url sits only AFTER '--'. Guards against a future arg-order regression.
         captured = {}
         def run(cmd, *a, **k):
+            if "clone" not in cmd:                     # git_head asking: the fake clone has no .git
+                raise subprocess.CalledProcessError(128, cmd)
             captured["cmd"] = list(cmd)
             dest = Path(cmd[-1])
             dest.mkdir(parents=True)
@@ -304,6 +308,27 @@ class Update(unittest.TestCase):
         self.assertTrue(after["secrets"][0]["writable"])
         self.assertEqual(tool_sources.read_source(self.dest)["type"], "path")      # sidecar kept
 
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_update_reports_the_source_commit_it_installed(self):
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.src), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-qm", "v1")
+        first = git("rev-parse", "HEAD")
+        self.assertNotIn("commit", tool_sources.read_source(self.dest))   # added before it was a checkout
+        self.assertIn(f"was unknown, now {first[:7]} (", tool_sources.update(self.dest)["commit_change"])
+        self.assertEqual(tool_sources.read_source(self.dest)["commit"], first)
+        (self.src / "app.py").write_text("v2\n", encoding="utf-8")
+        self.assertTrue(tool_sources.update(self.dest)["commit_change"].endswith("+ uncommitted changes"))
+        git("commit", "-qam", "v2")
+        second = git("rev-parse", "HEAD")
+        result = tool_sources.update(self.dest)
+        self.assertEqual(result["commit"], second)
+        self.assertRegex(result["commit_change"], rf"^was {first[:7]} \(.*, now {second[:7]} \(")
+        self.assertRegex(tool_sources.update(self.dest)["commit_change"], rf"^already at {second[:7]} \(")
+
     def test_update_without_sidecar_is_rejected(self):
         plain = self.tmp / "plain"
         plain.mkdir()
@@ -359,6 +384,8 @@ class Update(unittest.TestCase):
         tool_sources.write_source(self.dest, {"type": "github", "url": "https://github.com/x/y",
                                               "subdir": "", "ref": ""})
         def fake_clone(cmd, *a, **k):
+            if "clone" not in cmd:                     # git_head asking: the fake clone has no .git
+                raise subprocess.CalledProcessError(128, cmd)
             d = Path(cmd[-1])
             d.mkdir(parents=True)
             (d / "toolyard.toml").write_text(

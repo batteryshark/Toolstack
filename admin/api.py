@@ -409,7 +409,8 @@ def add_api_routes(app: FastAPI, secret: str, guard) -> None:
     async def api_update_tool_source(tool_id: str, user: str = Depends(require_user)):
         """Re-pull a tool from its recorded source (the local folder or git repo it was added from),
         keeping the operator's description + secret declarations. Only works for tools added through
-        TSR (those with a ``.tsr-source.json``). Restart the broker if the entrypoint/ops changed."""
+        TSR (those with a ``.tsr-source.json``). The answer carries the installed ``commit`` and
+        ``commit_change`` ("was X, now Y" / "already at Y"). Restart the broker if the entrypoint/ops changed."""
         config = broker_config.load()
         try:
             tools = toolyard_ops.list_tools(config.tools_root, config.tool_dirs)
@@ -425,7 +426,8 @@ def add_api_routes(app: FastAPI, secret: str, guard) -> None:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         with open_store(config) as store:
-            operations.record_admin_event(store, user, "tool_updated", {"tool": tool_id, "dir": tool["path"]})
+            operations.record_admin_event(store, user, "tool_updated", {
+                "tool": tool_id, "dir": tool["path"], "commit": tool["commit"]})
         return tool
 
     @app.delete("/api/tools/{tool_id}")

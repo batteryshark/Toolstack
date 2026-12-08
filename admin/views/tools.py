@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from ..catalog_observation import target_verified
+from ..tool_sources import commit_label
 
 from .assets import _TOOL_EDITOR_JS
 from .components import _alerts
@@ -81,7 +82,8 @@ def tools_view(*, user, csrf, tools, tools_root, banner=None, error=None, catalo
                         f"<button type='submit' class='{'primary' if focused and alive else ''}'>Register with broker…</button></form>")
         rows += (
             "<tr>"
-            f"<td><a href='/tools?tool={esc(t['id'])}'><strong>{esc(t['id'])}</strong></a></td>"
+            f"<td><a href='/tools?tool={esc(t['id'])}'><strong>{esc(t['id'])}</strong></a>"
+            f"<div class='muted'>commit {esc(commit_label(t.get('source')))}</div></td>"
             f"<td>{esc(t['port'])}</td>"
             f"<td><span class='pill {cls}'>{esc(state)}</span><div class='muted'>{registration}</div></td>"
             f"<td><code>{esc(t.get('path', ''))}</code></td>"

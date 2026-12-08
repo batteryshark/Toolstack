@@ -428,6 +428,8 @@ class JsonApi(unittest.TestCase):
 
     def test_add_tool_from_github(self):
         def fake_clone(cmd, *a, **k):
+            if "clone" not in cmd:                     # git_head asking: the fake clone has no .git
+                raise subprocess.CalledProcessError(128, cmd)
             dest = Path(cmd[-1])           # `git clone ... -- <url> <dest>`
             dest.mkdir(parents=True)
             (dest / "toolyard.toml").write_text(

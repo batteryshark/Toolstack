@@ -200,9 +200,12 @@ def create_app() -> FastAPI:
         which `toolyard.config.load` now rejects). Every tool route goes through this so a
         single bad tool degrades to an error banner instead of a 500."""
         try:
-            return toolyard_ops.list_tools(config.tools_root, config.tool_dirs), None
+            tools = toolyard_ops.list_tools(config.tools_root, config.tool_dirs)
         except Exception as exc:
             return [], f"Could not read tools: {exc}"
+        for t in tools:  # the source sidecar: the Update button and the installed commit
+            t["source"] = tool_sources.read_source(t["path"])
+        return tools, None
 
     # --- auth -----------------------------------------------------------------
     @app.get("/login")
@@ -588,8 +591,6 @@ def create_app() -> FastAPI:
             return redirect("/login")
         config = broker_config.load()
         tools, error = safe_list_tools(config)
-        for t in tools:  # attach the source sidecar so updatable tools get an Update button
-            t["source"] = tool_sources.read_source(t["path"])
         from .catalog_observation import observe_catalog
         catalog = await work.run(observe_catalog, config)
         selected = request.query_params.get('tool')
@@ -842,10 +843,11 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             return render_dashboard(request, user, error=str(exc))
         with open_store(config) as store:
-            operations.record_admin_event(store, user, "tool_updated", {"tool": tool_id, "dir": tool["path"]})
+            operations.record_admin_event(store, user, "tool_updated", {
+                "tool": tool_id, "dir": tool["path"], "commit": tool["commit"]})
         return render_dashboard(request, user, banner=(
-            f"Updated tool {views.esc(tool_id)} from its source. Restart the broker if its entrypoint "
-            "or operations changed." + (" Upstream secret declarations differ; local declarations were kept. Review them in Edit."
+            f"Updated tool {views.esc(tool_id)} from its source: {views.esc(tool['commit_change'])}. "
+            "Restart the broker if its entrypoint or operations changed." + (" Upstream secret declarations differ; local declarations were kept. Review them in Edit."
                                        if tool.get("secret_declarations_changed") else "")))
 
     # JSON operator API (bearer-token auth) for native / automation clients: same ops,
