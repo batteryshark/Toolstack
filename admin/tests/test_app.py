@@ -268,9 +268,14 @@ class AdminApp(unittest.TestCase):
             self.assertIn('/toolyard/tools/localfake/start', added.text)
             start.assert_not_called()
             restart.assert_not_called()
-            started = self.client.post('/toolyard/tools/localfake/start', data={'_csrf': csrf}, follow_redirects=False)
+            self.assertIn("name='focus'", added.text)   # the one-tool view asks for itself back
+            started = self.client.post('/toolyard/tools/localfake/start', data={'_csrf': csrf, 'focus': '1'}, follow_redirects=False)
             self.assertEqual(started.headers['location'], '/tools?tool=localfake')
             start.assert_called_once()
+            # From the full list the answer is the full list: the page script writes it over the
+            # document, so a one-tool answer made every other tool vanish until a refresh.
+            listed = self.client.post('/toolyard/tools/localfake/start', data={'_csrf': csrf}, follow_redirects=False)
+            self.assertEqual(listed.headers['location'], '/tools')
             restart.assert_not_called()
             with mock.patch('admin.catalog_observation.observe_catalog', return_value={'status': 'verified', 'observation_id': 'fake', 'tool_ids': ['localfake']}):
                 registered = self.client.post('/broker/restart', data={'_csrf': csrf, 'catalog_target': 'localfake'})

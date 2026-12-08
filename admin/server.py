@@ -608,11 +608,15 @@ def create_app() -> FastAPI:
         config = broker_config.load()
         events = {"start": "tool_started", "stop": "tool_stopped", "restart": "tool_restarted"}
 
+        # Answer with the list the operator acted from: all tools, or the one-tool view.
+        focused = data.get("focus") == "1"
+
         def tools_error(msg: str, unknown=False) -> HTMLResponse:
             tools, _ = safe_list_tools(config)
             return HTMLResponse(views.tools_view(
-                user=user, csrf=csrf_for(request), tools=[t for t in tools if t['id'] == tool_id],
-                tools_root=config.tools_root, error=msg, focused=True, broker_port=config.port,
+                user=user, csrf=csrf_for(request),
+                tools=[t for t in tools if t['id'] == tool_id] if focused else tools,
+                tools_root=config.tools_root, error=msg, focused=focused, broker_port=config.port,
                 mutation_outcome='unknown' if unknown else None))
 
         if not csrf_ok(request, data):
@@ -630,7 +634,7 @@ def create_app() -> FastAPI:
                 operations.record_admin_event(store, user, events[action], {"tool": tool_id})
         except Exception:
             return tools_error(f"{tool_id} · {action} outcome unknown. Refresh state before another action; nothing was replayed.", unknown=True)
-        return redirect(f"/tools?tool={quote(tool_id, safe='')}")
+        return redirect(f"/tools?tool={quote(tool_id, safe='')}" if focused else "/tools")
 
     # --- tool authoring (write/edit toolyard.toml) ----------------------------
     @app.get("/tools/new")
