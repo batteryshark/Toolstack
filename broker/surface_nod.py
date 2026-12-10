@@ -16,6 +16,7 @@ re-checking it against nod's `nod-proto` crate; the request body is strict.
   open  request body  -> nod CreateDecisionRequest (`#[serde(deny_unknown_fields)]`,
       so an unknown/typo'd field is rejected, not dropped). Fields used here:
       channel_id, title, summary, body_markdown?, fields[{label,value}],
+      links[{label,url}]? (only for an operation whose manifest declares approval_link),
       options[{id,label,kind,destructive?}], dedupe_key, notification{redact}.
       `dedupe_key` makes open() retry-safe (same key -> same request). We do NOT
       send nod's `callback_url`: resolution is poll-only by design (`poll` is
@@ -175,6 +176,8 @@ class NodSurface:
             md.append(f"**Allowlisted summary (not the complete request):**\n```json\n{card.details}\n```")
         if md:
             payload["body_markdown"] = "\n\n".join(md)
+        if card.link:
+            payload["links"] = [{"label": card.link[0], "url": card.link[1]}]
         result = self._call("POST", "/api/v1/requests", payload)
         ref = _reference(result.get("request_id"))
         if not _matching_ids(result, ref):

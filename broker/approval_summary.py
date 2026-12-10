@@ -9,6 +9,7 @@ import json
 import re
 import secrets
 from itertools import islice
+from urllib.parse import urlsplit
 
 
 def canonical(value):
@@ -31,6 +32,49 @@ def validate_fields(fields):
             or len(set(fields)) != len(fields)):
         raise ValueError("approval_fields must be <=32 unique non-root RFC6901 pointers (<=256 characters); '*' is forbidden")
     return tuple(fields)
+
+
+LINK_ERROR = ("approval_link must be { label, url }: a label of 1-64 characters, an absolute http(s) url "
+              "with a host and no credentials, and {name} placeholders only after the host, each a required "
+              "string argument")
+_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
+_LINK_VALUE = re.compile(r"[A-Za-z0-9._-]{1,128}")
+
+
+def validate_link(link, strings):
+    """One link on the card, from the manifest and never from the caller. `strings` are the operation's
+    required string arguments: the only names a {placeholder} in the url may take."""
+    try:
+        label, url = link["label"], link["url"]
+        if set(link) != {"label", "url"} or not isinstance(label, str) or not isinstance(url, str):
+            raise ValueError
+        split = urlsplit(url)
+        if (not label.strip() or len(label) > 64 or not label.isprintable()
+                or any(c.isspace() or not c.isprintable() for c in url) or "\\" in url
+                or split.scheme not in ("http", "https") or not split.hostname or "@" in split.netloc
+                or split.port == 0   # reading it also refuses a port that is not a number
+                # Braces only as whole {name}s, none of them in the host.
+                or re.search(r"[{}]", split.netloc + _PLACEHOLDER.sub("", url))
+                or any(name not in strings for name in _PLACEHOLDER.findall(url))):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ValueError(LINK_ERROR) from None
+    return label, url
+
+
+def fill_link(link, arguments):
+    """The card's (label, url): each {name} replaced by that argument's value, which must be too plain to
+    change anything else in the url. Raises ValueError naming the argument otherwise."""
+    if link is None:
+        return None
+
+    def value(placeholder):
+        text = arguments.get(placeholder.group(1))
+        # '.' and '..' are plain characters but a path of their own.
+        if not isinstance(text, str) or not _LINK_VALUE.fullmatch(text) or not text.strip("."):
+            raise ValueError(placeholder.group(1))
+        return text
+    return link[0], _PLACEHOLDER.sub(value, link[1])
 
 
 def sensitive(name):

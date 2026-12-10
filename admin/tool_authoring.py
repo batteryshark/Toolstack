@@ -17,7 +17,7 @@ import re
 import tomllib
 from pathlib import Path
 from urllib.parse import urlsplit
-from broker.approval_summary import validate_fields
+from broker.approval_summary import LINK_ERROR, validate_fields, validate_link
 from toolstack_forwarder.config import ConfigError, validate_secret_placement
 from . import manifest_files
 
@@ -65,7 +65,7 @@ def normalize(data: dict) -> dict:
     operations = []
     for o in data.get("operations") or []:
         # Preserve presence as well as the raw value; validation must not coerce it.
-        approval = {"approval_fields": o["approval_fields"]} if "approval_fields" in o else {}
+        approval = {key: o[key] for key in ("approval_fields", "approval_link") if key in o}
         name = s(o.get("name"))
         if not name:
             continue
@@ -245,6 +245,11 @@ def validate(data: dict, *, confirm_secret_items: bool = False) -> list[str]:
                 validate_fields(o["approval_fields"])
             except ValueError:
                 errors.append("approval_fields must be <=32 unique non-root RFC6901 pointers (<=256 characters)")
+        if "approval_link" in o:
+            try:
+                validate_link(o["approval_link"], _link_strings(data, o))
+            except ValueError:
+                errors.append(LINK_ERROR)
         if not _NAME_RE.match(o["name"]):
             errors.append(f"operation name '{o['name']}' may contain only letters, digits and _")
         if o["name"] in seen:
@@ -313,6 +318,14 @@ def validate(data: dict, *, confirm_secret_items: bool = False) -> list[str]:
                 if not rule.get("match_status"):
                     errors.append(f"rest operation '{o['name']}' secret_update_rule needs a match_status")
     return errors
+
+
+def _link_strings(data: dict, o: dict) -> list[str]:
+    """The names an approval_link placeholder may take, as broker.registry reads them: an operation's
+    required string arguments, and none for a rest operation (it takes the forwarder envelope)."""
+    if data["type"] == "rest":
+        return []
+    return [a["name"] for a in o["args"] if a["type"] == "string" and a["required"]]
 
 
 def _s(value) -> str:
@@ -390,6 +403,9 @@ def to_toml(data: dict) -> str:
         if "approval_fields" in o:
             fields = validate_fields(o["approval_fields"])
             out.append("approval_fields = [" + ", ".join(_s(p) for p in fields) + "]")
+        if "approval_link" in o:
+            label, url = validate_link(o["approval_link"], _link_strings(data, o))
+            out.append(f"approval_link = {{ label = {_s(label)}, url = {_s(url)} }}")
         if data["type"] == "rest":
             out.append(f"verb = {_s(o['verb'])}")
             out.append(f"path = {_s(o['path'])}")

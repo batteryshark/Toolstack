@@ -10,7 +10,7 @@ from unittest.mock import patch
 from admin import manifest_files, tool_authoring as author
 from admin.tests.test_tool_authoring import FULL, REST_FULL
 from admin.views import assets
-from broker.approval_summary import validate_fields
+from broker.approval_summary import LINK_ERROR, validate_fields, validate_link
 from broker.registry import Registry
 
 
@@ -78,6 +78,54 @@ class ApprovalFields(unittest.TestCase):
 
     def test_shared_validator_is_imported(self):
         self.assertIs(author.validate_fields, validate_fields)
+        self.assertIs(author.validate_link, validate_link)
+
+    def test_link_roundtrips_through_the_editor_to_the_registry(self):
+        link = {"label": 'Full "script"', "url": "http://vault.example:8445/s/{city}"}
+        for present in (False, True):
+            with self.subTest(present=present), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                raw = copy.deepcopy(FULL)
+                if present:
+                    raw["operations"][0]["approval_link"] = link
+                data = author.from_json(json.dumps(raw))
+                self.assertEqual(author.validate(data), [])
+                author.write(directory, data, runner="process")
+                parsed = tomllib.loads(manifest_files.read(directory).decode())
+                loaded = author.read(directory)
+                for op in (data["operations"][0], parsed["operations"][0], loaded["operations"][0]):
+                    self.assertEqual(op.get("approval_link"), link if present else None)
+                    self.assertEqual("approval_link" in op, present)
+                self.assertNotIn("approval_link", loaded["operations"][1])
+                registry = Registry.from_sources(tool_dirs=[directory])
+                self.assertEqual(registry.lookup("weather", "today").approval_link,
+                                 (link["label"], link["url"]) if present else None)
+
+    def test_invalid_link_refused_without_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            author.write(directory, author.normalize(FULL), runner="process")
+            before = manifest_files.read(directory)
+            for link in (None, "PRIVATE_SENTINEL", {}, {"label": "x"}, {"label": "", "url": "http://h/"},
+                         {"label": "x", "url": "ftp://h/"}, {"label": "x", "url": "http://{city}/"},
+                         {"label": "x", "url": "http://h/{nobody}"}, {"label": "x", "url": "http://u:PRIVATE_SENTINEL@h/"}):
+                with self.subTest(link=link):
+                    raw = copy.deepcopy(FULL)
+                    raw["operations"][0]["approval_link"] = link
+                    data = author.normalize(raw)
+                    self.assertEqual(author.validate(data), [LINK_ERROR])
+                    with patch.object(manifest_files, "write") as publish:
+                        with self.assertRaises(ValueError) as error:
+                            author.write(directory, data, runner="process")
+                        publish.assert_not_called()
+                    self.assertNotIn("PRIVATE_SENTINEL", str(error.exception))
+                    self.assertEqual(manifest_files.read(directory), before)
+            # A rest operation takes the forwarder envelope: its body is a string, but not one to name here.
+            rest = copy.deepcopy(REST_FULL)
+            rest["operations"][1]["approval_link"] = {"label": "x", "url": "http://h/{body}"}
+            self.assertEqual(author.validate(author.normalize(rest)), [LINK_ERROR])
+            rest["operations"][1]["approval_link"] = {"label": "x", "url": "http://h/login-help"}
+            self.assertEqual(author.validate(author.normalize(rest)), [])
 
     def test_existing_editor_preserves_presence_nonvisually(self):
         # No existing JS execution route in admin/tests. These are source contract
@@ -89,5 +137,9 @@ class ApprovalFields(unittest.TestCase):
         self.assertIn("card._approval_fields = o.approval_fields", card)
         self.assertIn("hasOwnProperty.call(card, '_approval_fields')", serializer)
         self.assertIn("operation.approval_fields = card._approval_fields", serializer)
+        self.assertIn("hasOwnProperty.call(o, 'approval_link')", card)
+        self.assertIn("card._approval_link = o.approval_link", card)
+        self.assertIn("hasOwnProperty.call(card, '_approval_link')", serializer)
+        self.assertIn("operation.approval_link = card._approval_link", serializer)
         self.assertIn("return operation;", serializer)
         self.assertNotIn("approval_fields", card.split("card.querySelector('.op-name').value", 1)[0])

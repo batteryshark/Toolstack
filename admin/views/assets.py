@@ -401,6 +401,7 @@ _TOOL_EDITOR_JS = """
     if (staticHeaders.children.length || o.body_template != null || o.body_substitution) staticHeaders.closest('details').open = true;
     // Nonvisual metadata: retain absence versus an explicit empty allowlist.
     if (Object.prototype.hasOwnProperty.call(o, 'approval_fields')) card._approval_fields = o.approval_fields;
+    if (Object.prototype.hasOwnProperty.call(o, 'approval_link')) card._approval_link = o.approval_link;
     card.querySelector('.op-redact-body').checked = !!o.redact_response_body;
     card.querySelector('.op-redact-headers').checked = !!o.redact_response_headers;
     var args = card.querySelector('.args');
@@ -483,6 +484,7 @@ _TOOL_EDITOR_JS = """
                       description: r.querySelector('.arg-desc').value};
             })};
     if (Object.prototype.hasOwnProperty.call(card, '_approval_fields')) operation.approval_fields = card._approval_fields;
+    if (Object.prototype.hasOwnProperty.call(card, '_approval_link')) operation.approval_link = card._approval_link;
     return operation;
   }
   function secRow(s){

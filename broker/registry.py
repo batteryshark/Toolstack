@@ -18,7 +18,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
-from .approval_summary import validate_fields
+from .approval_summary import validate_fields, validate_link
 
 # Tool transports the broker knows how to route. "api" -> POST /v1/actions/<op>; "mcp" ->
 # streamable-HTTP MCP client; "rest" -> generic REST forwarder. An unknown type is rejected
@@ -48,6 +48,7 @@ class ToolOp:
     approval_fields: tuple[str, ...] = ()
     arguments: tuple[str, ...] = ()   # the only top-level argument names a caller may send
     declared: tuple[tuple[str, str | None, bool], ...] = ()   # (name, type, required) per manifest arg
+    approval_link: tuple[str, str] | None = None   # (label, url with {argument} placeholders) for the card
 
 
 class Registry:
@@ -127,6 +128,16 @@ class Registry:
                 "approval_fields": list(validate_fields(o.get("approval_fields", []))),
                 **rest_fields,
             }
+            # Present only when declared, so an operation without a link keeps its generation.
+            if "approval_link" in o:
+                # A forwarded rest op takes the envelope, not its descriptive args: no placeholders there.
+                strings = () if tool_type == "rest" else [
+                    a["name"] for a in args if a.get("type") == "string" and a.get("required") is True]
+                try:
+                    label, url = validate_link(o["approval_link"], strings)
+                except ValueError as error:
+                    raise ValueError(f"{toml_path}: operation {name!r}: {error}") from None
+                ops[name]["approval_link"] = {"label": label, "url": url}
         # Auto-inject refresh + refresh_one for tools that have [[secrets]] declared.
         # The broker dispatches these to the tool (api/mcp) or forwarder (rest) which calls
         # its own SPS-backed SecretClient to re-pull from the backend. Tool-side handlers
@@ -202,6 +213,7 @@ class Registry:
             REST_ENVELOPE if meta.get("verb") else tuple(a["name"] for a in meta["args"]),
             () if meta.get("verb") else tuple((a["name"], a.get("type"), a.get("required") is True)
                                               for a in meta["args"]),
+            (meta["approval_link"]["label"], meta["approval_link"]["url"]) if "approval_link" in meta else None,
         )
 
     def observation_fingerprint(self, root=None, tool_dirs=()) -> str:
@@ -226,7 +238,8 @@ class Registry:
         meta = entry["ops"][op]
         return {"tool": tool, "op": op, "risk": meta["risk"],
                 "description": meta["description"], "args": meta["args"],
-                "approval_fields": list(meta.get("approval_fields", ()))}
+                "approval_fields": list(meta.get("approval_fields", ())),
+                **({"approval_link": dict(meta["approval_link"])} if "approval_link" in meta else {})}
 
     def list_ops(self) -> list[dict]:
         ops = []

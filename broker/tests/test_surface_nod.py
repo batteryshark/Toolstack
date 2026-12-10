@@ -171,6 +171,17 @@ class NodSurfaceHTTP(unittest.TestCase):
         fields = {f["label"]: f["value"] for f in _FakeNod.created["body"]["fields"]}
         self.assertNotIn("Endpoint", fields)
 
+    def test_open_sends_the_manifest_link_and_no_links_key_without_one(self):
+        from dataclasses import replace
+        self.surface.open(CARD)
+        without = _FakeNod.created["body"]
+        self.assertNotIn("links", without)
+        self.surface.open(replace(CARD, link=("Full script", "http://vault.example:8445/s/abc123")))
+        self.assertIsNone(_FakeNod.last_reject)
+        body = _FakeNod.created["body"]
+        self.assertEqual(body.pop("links"), [{"label": "Full script", "url": "http://vault.example:8445/s/abc123"}])
+        self.assertEqual(body, without)   # nothing else about the card changes
+
     def test_open_payload_obeys_nod_create_contract(self):
         """Every field the adapter sends is one nod actually accepts, and every
         option kind is a real OptionKind, the doc-vs-code drift this task closed."""

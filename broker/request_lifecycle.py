@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 
 from . import approval
 from . import policy as policy_rules
-from .approval_summary import summarize
+from .approval_summary import fill_link, summarize
 from .runtime import NotDispatched
 from .redaction import redact
 
@@ -124,6 +124,9 @@ def _submit(ctx, caller, tool, op, arguments, correlation_id, reason, idempotenc
             return Outcome(INVALID, request_id=request_id, error="invalid_envelope", detail=invalid)
 
     if decision == policy_rules.REVIEW:
+        refused = _refuse_unlinkable(ctx, request_id, tool_op, arguments)
+        if refused:
+            return refused
         audit.record("policy", "decision_review_required", PENDING, correlation_id,
                      request_id=request_id, details={"tool": tool, "op": op, "risk": tool_op.risk})
         return _open_approval(ctx, request_id, caller.name, tool, op, tool_op,
@@ -170,6 +173,18 @@ def _refuse_mistyped(ctx, request_id, tool_op, arguments):
     return None
 
 
+def _refuse_unlinkable(ctx, request_id, tool_op, arguments):
+    """An operation's approval_link puts argument values into a url the approver may open. A value that
+    could change where that url points is refused like a mistyped one: before any card is made."""
+    try:
+        fill_link(tool_op.approval_link, arguments)
+    except ValueError as named:
+        ctx.store.update_request(request_id, status="invalid", error="invalid_argument", arguments_json=None)
+        return Outcome(INVALID, request_id=request_id, error="invalid_argument",
+                       detail=f"{named} must be 1 to 128 letters, digits, '.', '_' or '-'")
+    return None
+
+
 def _open_approval(ctx, request_id, caller_name, tool, op, tool_op, arguments, correlation_id,
                    reason=None) -> Outcome:
     if ctx.surface is None:
@@ -185,7 +200,8 @@ def _open_approval(ctx, request_id, caller_name, tool, op, tool_op, arguments, c
                                reason="policy review", justification=None,
                                details=summarize(arguments, tool_op.approval_fields), endpoint=_rest_endpoint(tool_op),
                                installation_id=ctx.store.installation_id, request_digest=digest,
-                               operation_generation=tool_op.generation)
+                               operation_generation=tool_op.generation,
+                               link=fill_link(tool_op.approval_link, arguments))
     try:
         ref = ctx.surface.open(card)
     except Exception as exc:

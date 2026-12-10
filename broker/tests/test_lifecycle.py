@@ -55,6 +55,30 @@ class Submit(BrokerTestCase):
         out = lifecycle.submit(ctx, caller, "echo", "shout", {"host": "mac", "hours": 24, "note": None}, CID)
         self.assertEqual(out.status, lifecycle.PENDING)
 
+    def test_link_argument_that_is_not_plain_is_refused_before_approval_and_the_card_carries_the_link(self):
+        ctx, caller = self._setup(catalog={"echo": {"say": "low", "shout": "low", "whisper": "low"}},
+                                  allow=["echo.say"], review=["echo.shout", "echo.whisper"])
+        for op in ("say", "shout"):
+            ctx.registry._catalog["echo"]["ops"][op].update(
+                args=[{"name": "sha256", "type": "string", "required": True}],
+                approval_link={"label": "Full script", "url": "http://vault.example:8445/s/{sha256}"})
+        for value in ("../x", "a/b", "a b", "..", "", "a" * 129):
+            out = lifecycle.submit(ctx, caller, "echo", "shout", {"sha256": value}, CID)
+            self.assertEqual((out.status, out.error), (lifecycle.INVALID, "invalid_argument"))
+            self.assertIn("sha256", out.detail)
+            self.assertNotIn(value or "\0", out.detail)
+            request = ctx.store.request(out.request_id)
+            self.assertEqual((request["status"], request["arguments_json"]), ("invalid", None))
+        self.assertEqual(ctx.surface.opened, [])
+        self.assertEqual(ctx.runtime.calls, [])
+        out = lifecycle.submit(ctx, caller, "echo", "shout", {"sha256": "abc123"}, CID)
+        self.assertEqual(out.status, lifecycle.PENDING)
+        self.assertEqual(ctx.surface.opened[0].link, ("Full script", "http://vault.example:8445/s/abc123"))
+        # An operation without a link sends a card without one, and an allowed call makes no card to link from.
+        self.assertEqual(lifecycle.submit(ctx, caller, "echo", "whisper", {"m": "../x"}, CID).status, lifecycle.PENDING)
+        self.assertIsNone(ctx.surface.opened[1].link)
+        self.assertEqual(lifecycle.submit(ctx, caller, "echo", "say", {"sha256": "../x"}, CID).status, lifecycle.OK)
+
     def test_request_parked_with_an_undeclared_argument_is_refused_at_dispatch(self):
         ctx, caller = self._setup(catalog={"echo": {"shout": "low"}}, review=["echo.shout"])
         parked = lifecycle.submit(ctx, caller, "echo", "shout", {"m": "hi"}, CID)

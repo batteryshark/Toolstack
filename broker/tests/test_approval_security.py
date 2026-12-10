@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from broker import approval, request_lifecycle as lifecycle
-from broker.approval_summary import summarize, validate_fields, bound_request
+from broker.approval_summary import fill_link, summarize, validate_fields, validate_link, bound_request
 from broker.identity import authenticate
 from broker.registry import Registry
 from broker.store import Store, SCHEMA
@@ -152,6 +152,73 @@ class Summary(BrokerTestCase):
         for bad in ([""], ["/*"], ["/a/*"], ["/literal*key"], ["missing-slash"], ["/bad~2"], ["/x", "/x"], "not-list", ["/x"] * 33):
             with self.assertRaises(ValueError):
                 validate_fields(bad)
+
+    def test_manifest_link_contract_is_loaded_described_and_part_of_the_generation(self):
+        manifest = ('id="fake"\n[entrypoint]\nport=4600\n[[operations]]\nname="send"\n%s'
+                    'args=[{name="sha256",type="string",required=true},{name="note",type="string"},'
+                    '{name="count",type="integer",required=true}]\n[[operations]]\nname="other"\n')
+        link = 'approval_link={label="Full script",url="http://vault.example:8445/s/{sha256}"}\n'
+
+        def load(text):
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / "toolyard.toml"
+                path.write_text(text)
+                catalog = {}
+                Registry._add_toml(catalog, path)
+                catalog["fake"].pop("manifest_path")   # the directory is gone; the generation never read it
+                return Registry(catalog)
+
+        plain, linked = load(manifest % ""), load(manifest % link)
+        self.assertIsNone(plain.lookup("fake", "send").approval_link)
+        self.assertNotIn("approval_link", plain.describe("fake", "send"))
+        self.assertEqual(linked.lookup("fake", "send").approval_link,
+                         ("Full script", "http://vault.example:8445/s/{sha256}"))
+        self.assertEqual(linked.describe("fake", "send")["approval_link"],
+                         {"label": "Full script", "url": "http://vault.example:8445/s/{sha256}"})
+        self.assertIsNone(linked.lookup("fake", "other").approval_link)
+        self.assertNotEqual(plain.lookup("fake", "send").generation, linked.lookup("fake", "send").generation)
+        changed = load(manifest % link.replace("/s/", "/t/"))
+        self.assertNotEqual(changed.lookup("fake", "send").generation, linked.lookup("fake", "send").generation)
+
+        strings = ["sha256"]
+        for good in ("https://h/", "http://h:8445/s/{sha256}", "HTTP://h/a?x={sha256}#{sha256}", "http://[::1]:80/{sha256}"):
+            self.assertEqual(validate_link({"label": "x", "url": good}, strings), ("x", good))
+        for label in ("", "  ", "x" * 65, "a\nb", "a\x7fb", None, 5):
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                validate_link({"label": label, "url": "http://h/"}, strings)
+        for url in ("", "/s/{sha256}", "h/s", "ftp://h/", "javascript:alert(1)", "http:///s", "http://:80/s",
+                    "http://u@h/", "http://u:p@h/", "http://h/ a", "http://h/a\tb", "http://h/\x00", "http://h\\x/",
+                    "http://h:port/", "http://h:99999/", "http://h:0/", "http://{sha256}/", "http://h{sha256}/",
+                    "http://h.{sha256}:80/", "{sha256}://h/", "http://h/{note}", "http://h/{count}",
+                    "http://h/{missing}", "http://h/{}", "http://h/{sha256", "http://h/sha256}", "http://h/{{sha256}}",
+                    None, 5, ["http://h/"]):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                validate_link({"label": "x", "url": url}, strings)
+        for link in (None, "http://h/", [], {}, {"label": "x"}, {"url": "http://h/"},
+                     {"label": "x", "url": "http://h/", "extra": 1}):
+            with self.subTest(link=link), self.assertRaises(ValueError):
+                validate_link(link, strings)
+        with self.assertRaises(ValueError):   # a rest op takes the envelope: no argument to name
+            load('id="fake"\ntype="rest"\nbase_url="https://api.example"\n[entrypoint]\nport=4600\n[[operations]]\n'
+                 'name="send"\nverb="POST"\npath="/x"\napproval_link={label="x",url="http://h/{body}"}\n'
+                 'args=[{name="body",type="string",required=true}]\n')
+        with self.assertRaises(ValueError) as refused:
+            load(manifest % 'approval_link={label="x",url="http://h/{note}"}\n')
+        self.assertIn("'send'", str(refused.exception))
+
+    def test_link_takes_only_plain_argument_values(self):
+        link = ("Full script", "http://vault.example:8445/s/{sha256}?again={sha256}")
+        self.assertIsNone(fill_link(None, {"sha256": "../x"}))
+        self.assertEqual(fill_link(link, {"sha256": "Ab0._-"}),
+                         ("Full script", "http://vault.example:8445/s/Ab0._-?again=Ab0._-"))
+        self.assertEqual(fill_link(link, {"sha256": "a" * 128})[1].count("a" * 128), 2)
+        for value in ("", "a" * 129, "../x", "a/b", "a b", "a\n", "a?b", "a#b", "a%2fb", "a@b", "a:b", "é",
+                      ".", "..", "...", None, 5, ["a"]):
+            with self.subTest(value=value), self.assertRaises(ValueError) as named:
+                fill_link(link, {"sha256": value})
+            self.assertEqual(str(named.exception), "sha256")
+        with self.assertRaises(ValueError):
+            fill_link(link, {})
 
 
 class NamespaceAndRedirect(unittest.TestCase):
