@@ -64,6 +64,7 @@ link on the card (Nod's `links`). The url is the manifest's, never the caller's:
 credentials, `{name}` placeholders only after the host and only for required string arguments. A request
 whose value for one is not 1-128 of `[A-Za-z0-9._-]` (or is only dots) is refused before any card
 (`invalid`, `invalid_argument`). The link is part of the operation generation; `describe` shows it.
+The card carries it twice: as Nod's `links`, and as the first line of the body, above the summary.
 
 Argument values therefore reach the approval surface by default. Sensitive-name masking is
 not a universal classifier: ordinary strings/keys may disclose secrets.
