@@ -34,6 +34,7 @@ class OperationCard:
     installation_id: str | None = None
     request_digest: str | None = None
     operation_generation: str | None = None
+    link: tuple[str, str] | None = None  # (label, url): the manifest's approval_link, placeholders filled
 
 
 @dataclass(frozen=True)
@@ -48,7 +49,8 @@ def build_card(request_id: int, caller: str, tool: str, op: str, risk: str,
                reason: str, justification: str | None = None,
                details: str | None = None, endpoint: str | None = None,
                installation_id: str | None = None, request_digest: str | None = None,
-               operation_generation: str | None = None) -> OperationCard:
+               operation_generation: str | None = None,
+               link: tuple[str, str] | None = None) -> OperationCard:
     label = f"{tool}.{op}"
     return OperationCard(
         request_id=request_id,
@@ -64,4 +66,5 @@ def build_card(request_id: int, caller: str, tool: str, op: str, risk: str,
         installation_id=installation_id,
         request_digest=request_digest,
         operation_generation=operation_generation,
+        link=link,
     )
