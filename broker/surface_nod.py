@@ -16,7 +16,9 @@ re-checking it against nod's `nod-proto` crate; the request body is strict.
   open  request body  -> nod CreateDecisionRequest (`#[serde(deny_unknown_fields)]`,
       so an unknown/typo'd field is rejected, not dropped). Fields used here:
       channel_id, title, summary, body_markdown?, fields[{label,value}],
-      links[{label,url}]? (only for an operation whose manifest declares approval_link),
+      links[{label,url}]? (only for an operation whose manifest declares approval_link; the
+      same link is also the first line of body_markdown, because nod's apps show `links`
+      below the body and every field),
       options[{id,label,kind,destructive?}], dedupe_key, notification{redact}.
       `dedupe_key` makes open() retry-safe (same key -> same request). We do NOT
       send nod's `callback_url`: resolution is poll-only by design (`poll` is
@@ -74,6 +76,15 @@ def _reference(ref):
     if not isinstance(ref, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ref):
         raise ValueError("invalid Nod request identifier")
     return ref
+
+
+def _markdown_link(label, url):
+    """`[label](url)` that reads as one link: the label's markdown marks escaped, and the four
+    characters that would end or bracket the destination percent-encoded."""
+    label = re.sub(r"([\\\[\]*_`<&])", r"\\\1", label)
+    for mark, code in (("(", "%28"), (")", "%29"), ("<", "%3C"), (">", "%3E")):
+        url = url.replace(mark, code)
+    return f"[{label}]({url})"
 
 
 def _matching_ids(value, ref):
@@ -166,6 +177,9 @@ class NodSurface:
             "notification": {"redact": True},  # nothing sensitive on a lock screen
         }
         md = []
+        if card.link:
+            # First on the card, where the approver reads before deciding.
+            md.append(_markdown_link(*card.link))
         # Free-text reason is never a trusted summary, even if pattern-redacted.
         # Structural presentation is produced by the broker's allowlist path.
         if card.request_digest:

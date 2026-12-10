@@ -180,7 +180,19 @@ class NodSurfaceHTTP(unittest.TestCase):
         self.assertIsNone(_FakeNod.last_reject)
         body = _FakeNod.created["body"]
         self.assertEqual(body.pop("links"), [{"label": "Full script", "url": "http://vault.example:8445/s/abc123"}])
-        self.assertEqual(body, without)   # nothing else about the card changes
+        # The same link opens the body, above the summary; nothing else about the card changes.
+        first, _, rest = body.pop("body_markdown").partition("\n\n")
+        self.assertEqual(first, "[Full script](http://vault.example:8445/s/abc123)")
+        self.assertEqual(rest, without.pop("body_markdown", ""))
+        self.assertEqual(body, without)
+
+    def test_the_body_link_is_one_markdown_link_whatever_the_manifest_wrote(self):
+        from dataclasses import replace
+        self.surface.open(replace(CARD, link=("See [this] *now*", "http://vault.example/a(b)/<c>")))
+        first = _FakeNod.created["body"]["body_markdown"].split("\n\n")[0]
+        self.assertEqual(first, "[See \\[this\\] \\*now\\*](http://vault.example/a%28b%29/%3Cc%3E)")
+        self.assertEqual(_FakeNod.created["body"]["links"],
+                         [{"label": "See [this] *now*", "url": "http://vault.example/a(b)/<c>"}])
 
     def test_open_payload_obeys_nod_create_contract(self):
         """Every field the adapter sends is one nod actually accepts, and every
