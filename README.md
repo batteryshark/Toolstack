@@ -97,6 +97,18 @@ are listed in the [security contracts](docs/security-contracts.md) and
 [release notes](docs/release-notes.md). Docker one-box and sandbox runners are experimental
 and not supported together with SPS.
 
+## PQC ready
+
+<a href="docs/crypto-agility-report-v1.0.0.pdf"><img src="docs/pqc-ready.png" alt="A parody certification seal reading Post Quantum Ready, with a cat in a tinfoil hat" width="150" align="right"></a>
+
+Toolstack is post-quantum ready. We have a badge and everything.
+
+The less funny version: keys and certificates rotate with a command instead of a rewrite,
+stored formats say which version and algorithm made them, and the SPS certificate can already
+be ML-DSA-65 on a host with OpenSSL 3.5 or later. The vault is symmetric (AES-256-GCM), so
+there is no public-key wrapping to break. The scores, the evidence and what is left are in the
+[cryptographic agility report](docs/crypto-agility-report-v1.0.0.pdf).
+
 ## Docs
 
 - [Walkthrough](docs/walkthrough.md): the system end to end, with fake data.
@@ -105,4 +117,5 @@ and not supported together with SPS.
 - [Deployment and SPS provisioning](deploy/README.md) · [SPS](docs/sps.md)
 - [Tool secret declarations](docs/secret-declarations.md) · [REST forwarder](docs/rest-forwarder.md)
 - Per component: [admin](admin/README.md) · [broker](broker/README.md) · [toolyard](toolyard/README.md)
-- [Design notes](PROJECT.md) · [Release notes](docs/release-notes.md)
+- [Design notes](PROJECT.md) · [Release notes](docs/release-notes.md) ·
+  [Cryptographic agility report](docs/crypto-agility-report-v1.0.0.pdf)
