@@ -17,6 +17,9 @@ After this, rotations do not need a cutover: `sps rekey-vault`,
 contract, pinned to the code by a release test; CI blocks on Semgrep rules for
 the removed patterns. Nod and the broker database are unchanged.
 
+A cryptographic agility review of this release (`main` at `f58527c`) is in
+[`crypto-agility-report-v1.0.0.pdf`](crypto-agility-report-v1.0.0.pdf).
+
 ## 0.1.0 — bounded validation and open gates
 
 The Linux installer and systemd deployment are untested.
