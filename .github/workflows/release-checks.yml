@@ -29,6 +29,8 @@ jobs:
       - run: bash -n deploy/install.sh deploy/redeploy-toolstack
       - name: Unit suites
         run: |
+          # SPS refuses state under a shared directory, so tests need a private TMPDIR.
+          export TMPDIR="$(mktemp -d)"
           run() { uv run --frozen --python 3.11 --extra admin --extra vault --extra test python -m unittest discover "$@"; }
           for suite in sps/tests admin/tests broker/tests; do run -s "$suite" -t .; done
           run -s tests/release   # not a package: discovered from its own directory
