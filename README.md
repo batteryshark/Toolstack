@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="macapp/packaging/AppIcon-source.png" alt="Toolstack logo" width="150" height="150">
+  <img src="docs/toolstack-banner.webp" alt="Toolstack, an agentic tool broker: a stack of three pancakes holding a shield and a wrench" width="720">
 </p>
 
 # Toolstack
