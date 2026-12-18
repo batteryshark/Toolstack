@@ -96,7 +96,7 @@ class JsonApi(unittest.TestCase):
         authz = self._auth()
         self.assertEqual(self.client.get("/api/config", headers=authz).status_code, 200)
         settings.write_password_hash(auth.hash_password("replacement-fake"))
-        settings.rotate_session_secret()
+        settings.rotate_session_key()
         self.assertEqual(self.client.get("/api/config", headers=authz).status_code, 401)
         self.assertEqual(self.client.post("/api/login", json={"password": PASSWORD}).status_code, 401)
         token = self.client.post("/api/login", json={"password": "replacement-fake"}).json()["token"]
@@ -200,7 +200,30 @@ class JsonApi(unittest.TestCase):
         self.assertEqual(body["username"], "admin")
         # the token is a valid session for the same secret the cookie uses
         self.assertEqual(auth.verify_session(body["token"],
-                                             settings.load_or_create_session_secret()), "admin")
+                                             settings.load_or_create_session_keyring()), "admin")
+
+    def test_login_upgrades_a_weaker_password_hash_in_place(self):
+        import base64, hashlib
+        salt = b"0123456789abcdef"
+        digest = hashlib.scrypt(PASSWORD.encode(), salt=salt, n=16384, r=8, p=1)
+        settings.write_password_hash("$".join(["scrypt", "16384", "8", "1",
+            base64.urlsafe_b64encode(salt).decode(), base64.urlsafe_b64encode(digest).decode()]))
+        self.assertEqual(self.client.post("/api/login", json={"password": "wrong"}).status_code, 401)
+        self.assertTrue(auth.needs_rehash(settings.read_password_hash()))
+        self.assertEqual(self.client.post("/api/login", json={"password": PASSWORD}).status_code, 200)
+        self.assertFalse(auth.needs_rehash(settings.read_password_hash()))
+        self.assertEqual(self.client.post("/api/login", json={"password": PASSWORD}).status_code, 200)
+
+    def test_pre_keyring_session_key_fails_closed_until_hard_rotation(self):
+        token = self._token()
+        settings._write_private(settings.session_secret_file(), "raw-legacy-secret-value")
+        self.assertEqual(self.client.get("/api/config", headers={"Authorization": f"Bearer {token}"}).status_code, 503)
+        self.assertEqual(self.client.post("/api/login", json={"password": PASSWORD}).status_code, 503)
+        with self.assertRaises(ValueError):
+            create_app()
+        settings.rotate_session_key()
+        self.assertEqual(self.client.get("/api/config", headers={"Authorization": f"Bearer {token}"}).status_code, 401)
+        self.assertEqual(self.client.get("/api/config", headers=self._auth()).status_code, 200)
 
     def test_login_bad_password_401(self):
         r = self.client.post("/api/login", json={"password": "wrong"})

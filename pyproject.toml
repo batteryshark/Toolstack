@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "toolstack"
-version = "0.1.0"
+version = "1.0.0"
 description = "Toolstack (TSR): a brokered, action-without-access tool layer for agents"
 requires-python = ">=3.11"   # tomllib (broker.registry / toolyard.config) is 3.11+
 dependencies = []            # core CLIs are stdlib-only; deployment uses extras
@@ -17,12 +17,11 @@ classifiers = [
 [project.optional-dependencies]
 admin = ["fastapi==0.137.1", "uvicorn==0.49.0", "PyYAML==6.0.3"]
 test = ["httpx==0.28.1"]
-# The SPS `localfile` plugin uses scrypt (stdlib) + Fernet AEAD. `cryptography` is
+# The SPS `localfile` plugin uses scrypt (stdlib) + AES-256-GCM. `cryptography` is
 # imported lazily so the SPS stays zero-dependency unless the localfile plugin is
 # actually configured; opt in with `pip install '.[vault]'`. Upper bound caps the major
 # so a future cryptography release can't silently break a deploy; widen it deliberately
-# after testing the plugin against the new major. (The original `[vault]` extra
-# applied to the historical `toolyard/secrets.py`; that module is now removed.)
+# after testing the plugin against the new major.
 vault = ["cryptography>=50.0.2,<51"]
 
 [project.scripts]

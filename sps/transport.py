@@ -9,10 +9,11 @@ import http.client
 import io
 import math
 import socket
-import ssl
 import time
 import urllib.request
 import urllib.error
+
+from .tls import build_client_ssl_context
 
 MAX_RESPONSE = 8 * 1024 * 1024
 _active = contextvars.ContextVar("sps_budget", default=None)
@@ -164,7 +165,7 @@ class _HTTPHandler(urllib.request.HTTPHandler):
 
 class _HTTPSHandler(urllib.request.HTTPSHandler):
     def https_open(self, req):
-        return self.do_open(_HTTPS, req, context=ssl.create_default_context())
+        return self.do_open(_HTTPS, req, context=build_client_ssl_context())
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

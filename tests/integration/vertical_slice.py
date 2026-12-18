@@ -301,7 +301,7 @@ field = "PROOF"
         (temp / 'tools').mkdir()
         password = 'FAKE-operator-' + uuid.uuid4().hex
         settings.write_password_hash(auth.hash_password(password))
-        settings.rotate_session_secret()
+        settings.rotate_session_key()
         broker_config.save(broker_config.BrokerRunConfig(
             port=bp, db_path=db, tools_root=str(temp / 'tools'),
             tool_dirs=[str(toolpath)], nod_url=nod_url, nod_token=issuer,

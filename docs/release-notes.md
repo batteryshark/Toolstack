@@ -1,4 +1,23 @@
-# Release notes — bounded validation and open gates
+# Release notes
+
+## 1.0.0 — cryptographic hard cutover (breaking)
+
+Nothing from 0.1.0 is read at runtime. Upgrade with services stopped:
+
+| What | 0.1.0 | 1.0.0 | Upgrade step |
+| :--- | :--- | :--- | :--- |
+| localfile vault | envelope v1, Fernet (AES-128) | envelope v2, AES-256-GCM, scrypt N>=65536 | `scripts/migrate_vault_v1_to_v2.py --config ... --backup ...` |
+| SPS TLS | TLS 1.2+, RSA-2048, ten years | TLS 1.3 only, ECDSA P-256, 365 days | `sps regen-tls --config ...` |
+| admin sessions | unversioned token, raw `session.key` | `v2` token, JSON keyring | `python3 -m admin rotate-session-key --hard`; log in again |
+| admin password | scrypt N=16384 | scrypt N=65536 | none: rehashed at the next login |
+
+After this, rotations do not need a cutover: `sps rekey-vault`,
+`sps tls-stage` / `tls-promote` / `tls-prune-ca`, and `rotate-session-key`
+(12h grace). [`crypto-policy.json`](crypto-policy.json) is the
+contract, pinned to the code by a release test; CI blocks on Semgrep rules for
+the removed patterns. Nod and the broker database are unchanged.
+
+## 0.1.0 — bounded validation and open gates
 
 The Linux installer and systemd deployment are untested.
 

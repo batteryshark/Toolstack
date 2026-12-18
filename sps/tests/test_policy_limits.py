@@ -14,12 +14,12 @@ import unittest
 from unittest import mock
 from urllib.error import HTTPError
 
-from sps import cli, handlers, server, transport
+from sps import cli, handlers, server, tls, transport
 from sps.audit import AuditLogger
 from sps.client import SPSClient
 from sps.config import InfisicalBlock, VaultBlock, LocalFileBlock, load_config, validate_listener
 from sps.plugins.hashicorp_vault import HashicorpVaultPlugin
-from sps.plugins.localfile import _Vault, _vault_key, _write_vault
+from sps.plugins.localfile import _Vault, _vault_key
 from sps.tests.test_register import _ctx, _reg_msg
 from sps.tests.test_wire_end_to_end import _gen_self_signed, _tls_context
 from sps.tool_sdk import SecretClient
@@ -206,25 +206,22 @@ class PolicyLimits(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_config(path)
 
-    def test_new_and_legacy_vault_parameters(self):
+    def test_vault_parameters_below_policy_are_refused(self):
         with tempfile.TemporaryDirectory() as temp:
-            new, old = Path(temp) / "new", Path(temp) / "old"
+            new = Path(temp) / "new"
             _Vault.init(new, "fake-pass")
             self.assertEqual(json.loads(new.read_text())["n"], 2 ** 16)
-            salt = b"0123456789abcdef"
-            params = (2 ** 14, 8, 1)
-            _write_vault(old, salt, _vault_key("fake-pass", salt, *params), {"tool": {"f": "old"}}, params)
-            vault = _Vault(old, "fake-pass")
-            self.assertEqual(vault.get("tool", "f"), "old")
-            vault.set("tool", "f", "new")
-            self.assertEqual(json.loads(old.read_text())["n"], 2 ** 14)
+            for params in ((2 ** 14, 8, 1), (2 ** 16, 4, 1)):
+                with self.assertRaisesRegex(RuntimeError, "below policy"):
+                    _vault_key("fake-pass", b"0123456789abcdef", *params)
 
     def test_loopback_certificate_lifetime_and_warning(self):
         with tempfile.TemporaryDirectory() as temp:
             cert, key, ca = (str(Path(temp) / name) for name in ("cert", "key", "ca"))
             cli.maybe_generate_tls_material(cert, key, ca, "/CN=127.0.0.1")
-            expires = ssl.cert_time_to_seconds(ssl._ssl._test_decode_cert(cert)["notAfter"])
-            self.assertGreater(expires - time.time(), 3000 * 86400)
+            expires = tls.cert_expiry_epoch(cert)
+            self.assertLess(expires - time.time(), 366 * 86400)
+            self.assertGreater(expires - time.time(), 364 * 86400)
             for days, expected in ((31, False), (29, True), (-1, True)):
                 with mock.patch("time.time", return_value=expires - days * 86400), mock.patch("sys.stderr", io.StringIO()) as err:
                     cli.warn_certificate_expiry(cert)

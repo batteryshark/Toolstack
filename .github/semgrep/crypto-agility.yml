@@ -1,0 +1,49 @@
+# Blocking crypto-agility rules. docs/crypto-policy.json says what is allowed;
+# these stop the forbidden shapes from coming back in a diff.
+rules:
+  - id: toolstack.no-fernet
+    languages: [python]
+    severity: ERROR
+    message: Fernet (AES-128) is forbidden. Use the AES-256-GCM envelope in sps/plugins/localfile.py.
+    paths:
+      exclude: [scripts/migrate_vault_v1_to_v2.py]
+    pattern-either:
+      - pattern: Fernet(...)
+      - pattern: from cryptography.fernet import $X
+      - pattern: import cryptography.fernet
+
+  - id: toolstack.tls-contexts-come-from-sps-tls
+    languages: [python]
+    severity: ERROR
+    message: Build TLS contexts with sps.tls so TLS 1.3 stays the only version.
+    paths:
+      exclude: [sps/tls.py, "**/tests/**"]
+    pattern-either:
+      - pattern: ssl.SSLContext(...)
+      - pattern: ssl.create_default_context(...)
+      - pattern: ssl.wrap_socket(...)
+      - pattern: ssl._create_unverified_context(...)
+
+  - id: toolstack.no-private-ssl-api
+    languages: [python]
+    severity: ERROR
+    message: ssl._ssl is a private CPython API. Use sps.tls.cert_expiry_epoch.
+    pattern: ssl._ssl.$F(...)
+
+  - id: toolstack.no-weak-or-fixed-key-generation
+    languages: [generic]
+    severity: ERROR
+    message: Key types come from sps.tls.KEY_TYPES; RSA below 3072 bits is forbidden.
+    paths:
+      exclude: [.github/semgrep/crypto-agility.yml, docs/crypto-policy.json]
+    pattern-regex: rsa:(1024|2048)\b
+
+  - id: toolstack.scrypt-states-its-memory-cap
+    languages: [python]
+    severity: ERROR
+    message: Pass maxmem to hashlib.scrypt; the 32 MiB default rejects the policy's N=65536.
+    patterns:
+      - pattern: hashlib.scrypt(...)
+      - pattern-not: hashlib.scrypt(..., maxmem=$M, ...)
+    paths:
+      exclude: ["**/tests/**"]

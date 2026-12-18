@@ -2,7 +2,7 @@
 import json
 import socket
 import ssl
-import subprocess
+from sps import tls
 import tempfile
 import threading
 import unittest
@@ -29,20 +29,12 @@ def _gen_self_signed(tmpdir: Path) -> tuple[str, str, str]:
     ca = tmpdir / "s.ca"
     # SAN with `IP:127.0.0.1` so hostname verification (which prefers SAN
     # over legacy CN) accepts the loopback address.
-    subprocess.run([
-        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-        "-keyout", str(key), "-out", str(cert),
-        "-days", "1", "-subj", "/CN=localhost",
-        "-addext", "subjectAltName = IP:127.0.0.1,DNS:localhost",
-    ], check=True, capture_output=True)
+    tls.generate_self_signed(str(cert), str(key), "/CN=localhost", days=1)
     ca.write_bytes(cert.read_bytes())  # self-signed == own CA in dev
     return str(cert), str(key), str(ca)
 
 
-def _tls_server_context(cert, key) -> ssl.SSLContext:
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(certfile=cert, keyfile=key)
-    return ctx
+_tls_server_context = tls.build_server_ssl_context
 
 
 class _FakePlugin:

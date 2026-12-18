@@ -93,6 +93,9 @@ class Config:
     grants: dict[str, tuple[str, ...]] = field(default_factory=dict)
     sp_max_value_bytes: int = 65536
     sp_allow_nonloopback: bool = False
+    # Used by `sps tls-stage` / `regen-tls` when no flag overrides them.
+    sp_tls_key_type: str = "ecdsa-p256"
+    sp_tls_days: int = 365
 
 
 def validate_listener(host: str, allow_nonloopback: bool = False) -> None:
@@ -147,6 +150,13 @@ def load_config(path: str | Path) -> Config:
         raise ValueError("SP_MAX_VALUE_BYTES must be a positive integer")
     sp_port = int(_need("SP_PORT"))
     sp_secret = _need("SP_SECRET")
+    from .tls import DEFAULT_DAYS, DEFAULT_KEY_TYPE, KEY_TYPES
+    sp_tls_key_type = data.get("SP_TLS_KEY_TYPE", DEFAULT_KEY_TYPE)
+    if sp_tls_key_type not in KEY_TYPES:
+        raise ValueError(f"SP_TLS_KEY_TYPE must be one of {', '.join(KEY_TYPES)}")
+    sp_tls_days = data.get("SP_TLS_DAYS", DEFAULT_DAYS)
+    if type(sp_tls_days) is not int or not 1 <= sp_tls_days <= 825:
+        raise ValueError("SP_TLS_DAYS must be an integer from 1 to 825")
     sp_tls_cert = data.get("SP_TLS_CERT", "")
     sp_tls_key = data.get("SP_TLS_KEY", "")
     sp_tls_ca = data.get("SP_TLS_CA", "")
@@ -205,4 +215,6 @@ def load_config(path: str | Path) -> Config:
         grants={tool: tuple(items) for tool, items in grants.items()},
         sp_max_value_bytes=max_value,
         sp_allow_nonloopback=allow_nonloopback,
+        sp_tls_key_type=sp_tls_key_type,
+        sp_tls_days=sp_tls_days,
     )

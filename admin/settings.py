@@ -1,6 +1,6 @@
 """Where the admin app keeps its own files, and a few login knobs.
 
-Login credentials (the scrypt password hash and the HMAC session secret) live
+Login credentials (the scrypt password hash and the HMAC session keyring) live
 under the XDG config dir; supervisor state and the broker log live under the XDG
 state dir, mirroring how the rest of Toolstack is laid out. Secret files are
 written ``0600``. None of this is the broker's data (that is the SQLite file the
@@ -9,10 +9,14 @@ written ``0600``. None of this is the broker's data (that is the SQLite file the
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
+import json
 import os
 import secrets
 import tempfile
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -141,18 +145,64 @@ def write_password_hash(encoded: str) -> None:
     _write_private(password_hash_file(), encoded)
 
 
-def load_or_create_session_secret() -> str:
-    """Return the persisted session-signing secret, creating one on first run."""
-    path = session_secret_file()
-    if path.exists():
-        return path.read_text(encoding="utf-8").strip()
-    return rotate_session_secret()
+@dataclass(frozen=True)
+class SessionKey:
+    kid: str
+    secret: str = field(repr=False)
 
 
-def rotate_session_secret() -> str:
-    """Replace the session-signing secret, invalidating every existing signed session. Called
-    when the admin password changes so a reset also logs out any other live sessions (it takes
-    effect on the next request, including in already-running admin instances)."""
-    secret = secrets.token_urlsafe(32)
-    _write_private(session_secret_file(), secret)
-    return secret
+@dataclass(frozen=True)
+class SessionKeyring:
+    """The key that signs sessions, plus the one it replaced while that one's
+    grace period lasts. Tokens name their key by ``kid``."""
+    active: SessionKey
+    previous: SessionKey | None = None
+
+    def key(self, kid: str) -> SessionKey | None:
+        for candidate in (self.active, self.previous):
+            if candidate is not None and hmac.compare_digest(candidate.kid, kid):
+                return candidate
+        return None
+
+
+def read_session_keyring() -> SessionKeyring:
+    """Parse ``session.key``. Anything but a keyring written by this version
+    raises ValueError: a pre-keyring raw secret is replaced with
+    ``python3 -m admin rotate-session-key --hard``, never read."""
+    try:
+        data = json.loads(session_secret_file().read_text(encoding="utf-8"))
+        active = SessionKey(data["active"]["kid"], data["active"]["secret"])
+        previous = data["previous"]
+        if previous is not None:
+            expired = int(previous["expires_at"]) < time.time()
+            previous = None if expired else SessionKey(previous["kid"], previous["secret"])
+        keys = [key for key in (active, previous) if key is not None]
+        if any(not isinstance(v, str) or not v for key in keys for v in (key.kid, key.secret)):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ValueError(
+            "session.key is not a session keyring; run: python3 -m admin rotate-session-key --hard"
+        ) from None
+    return SessionKeyring(active, previous)
+
+
+def load_or_create_session_keyring() -> SessionKeyring:
+    """The persisted keyring, created on first run."""
+    if session_secret_file().exists():
+        return read_session_keyring()
+    return rotate_session_key()
+
+
+def rotate_session_key(grace_seconds: int = 0) -> SessionKeyring:
+    """Install a fresh signing key. With ``grace_seconds`` the replaced key
+    keeps verifying existing sessions until it expires; without it every
+    session is logged out on its next request (a password change does this)."""
+    previous = None
+    if grace_seconds > 0:
+        old = read_session_keyring().active
+        previous = {"kid": old.kid, "secret": old.secret,
+                    "expires_at": int(time.time()) + grace_seconds}
+    active = {"kid": secrets.token_hex(8), "secret": secrets.token_urlsafe(32),
+              "created_at": int(time.time())}
+    _write_private(session_secret_file(), json.dumps({"active": active, "previous": previous}))
+    return read_session_keyring()

@@ -78,15 +78,15 @@ async def _json_object(request: Request) -> dict:
     return body
 
 
-def add_api_routes(app: FastAPI, secret: str, guard) -> None:
-    """Register JSON routes. The startup secret argument is retained for compatibility;
-    requests use the generation snapshot set by the shared middleware instead.
+def add_api_routes(app: FastAPI, guard) -> None:
+    """Register JSON routes. Requests authenticate against the keyring snapshot
+    set by the shared middleware.
     ``guard`` is the shared :class:`loginguard.LoginGuard` so /api/login and /login throttle as one."""
 
     def require_user(request: Request) -> str:
         authz = request.headers.get("authorization", "")
         token = authz[7:].strip() if authz[:7].lower() == "bearer " else ""
-        user = auth.verify_session(token, request.state.session_secret)
+        user = auth.verify_session(token, request.state.session_keys)
         if not user:
             raise HTTPException(status_code=401, detail="unauthorized")
         return user
@@ -108,12 +108,14 @@ def add_api_routes(app: FastAPI, secret: str, guard) -> None:
             # same fail-closed message for bad user OR bad password; don't reveal which
             raise HTTPException(status_code=401, detail="invalid credentials")
         guard.record_success(ip)
-        token = auth.sign_session(username, request.state.session_secret, settings.session_ttl_seconds())
+        if auth.needs_rehash(stored):
+            settings.write_password_hash(auth.hash_password(password))
+        token = auth.sign_session(username, request.state.session_keys, settings.session_ttl_seconds())
         return {"token": token, "username": username}
 
     @app.post("/api/logout")
     async def api_logout(request: Request, user: str = Depends(require_user)):
-        auth.revoke_session(request.headers["authorization"][7:].strip(), request.state.session_secret)
+        auth.revoke_session(request.headers["authorization"][7:].strip(), request.state.session_keys)
         return {"ok": True}
 
     @app.get("/api/broker")

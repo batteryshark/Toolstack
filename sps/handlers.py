@@ -82,7 +82,7 @@ def _ensure_loaded(name: str) -> str:
 
 
 def check_sp(ctx: HandlerContext, msg: dict[str, Any]) -> None:
-    """Verify mode-0600 + SP secret match. Raises AuthError on any failure."""
+    """Verify the SP secret. Raises AuthError on any failure."""
     val = msg.get(_SP_PREFIX)
     if not isinstance(val, str) or not val:
         raise AuthError(f"{_SP_PREFIX} missing or not a string")

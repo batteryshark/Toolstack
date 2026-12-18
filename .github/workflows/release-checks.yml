@@ -27,3 +27,12 @@ jobs:
       - run: uv run --no-project --python 3.11 python tests/release/check_release.py
       - run: uv run --no-project --python 3.11 python tests/release/test_deployment.py
       - run: bash -n deploy/install.sh deploy/redeploy-toolstack
+      - name: Unit suites
+        run: |
+          # SPS refuses state under a shared directory, so tests need a private TMPDIR.
+          export TMPDIR="$(mktemp -d)"
+          run() { uv run --frozen --python 3.11 --extra admin --extra vault --extra test python -m unittest discover "$@"; }
+          for suite in sps/tests admin/tests broker/tests; do run -s "$suite" -t .; done
+          run -s tests/release   # not a package: discovered from its own directory
+      - name: Crypto-agility rules (blocking)
+        run: uvx semgrep@1.190.0 scan --config .github/semgrep/crypto-agility.yml --error --metrics off .
