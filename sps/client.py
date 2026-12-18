@@ -7,11 +7,12 @@ No persistent connections or pipelining -- matches the wire spec.
 from __future__ import annotations
 
 import json
-import socket
+import os
 import ssl
 import threading
 from typing import Iterable
 from .config import strict_bool
+from .tls import build_client_ssl_context
 from .transport import Budget, valid_timeout, _Socket, MAX_RESPONSE, connect_socket
 
 
@@ -53,13 +54,6 @@ _ERROR_MAP = {
 }
 
 
-def _default_context(**kwargs):
-    try:
-        return ssl.create_default_context(**kwargs)
-    except OSError as exc:
-        raise TransportError(type(exc).__name__) from None
-
-
 class SPSClient:
     def __repr__(self) -> str:
         return "SPSClient(credentials=<redacted>)"
@@ -76,20 +70,31 @@ class SPSClient:
         if type(max_response_bytes) is not int or not 1024 <= max_response_bytes <= 32 * 1024 * 1024:
             raise ValueError("invalid response limit")
         self._max_response_bytes = max_response_bytes
-        verify = strict_bool(verify)
-        # Build the client TLS context. If `verify` is False (dev with
-        # self-signed cert), accept any cert. Otherwise require `ca_file`.
-        self._ctx: ssl.SSLContext | None
-        if not verify:
-            ctx = _default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-            self._ctx = ctx
-        elif ca_file:
-            self._ctx = _default_context(cafile=ca_file)
-        else:
-            self._ctx = _default_context()  # system trust store
+        self._verify = strict_bool(verify)
+        # `verify=False` is the development opt-out; without `ca_file` the
+        # system trust store is used.
+        self._ca_file = ca_file if self._verify and ca_file else None
+        self._ca_stamp = None
+        self._ctx: ssl.SSLContext | None = None
+        self._load_context()
         self._lock = threading.Lock()
+
+    def _load_context(self) -> None:
+        """(Re)build the TLS context when the CA bundle is a different file than
+        the one last loaded, so a long-running tool follows `sps tls-stage` /
+        `tls-prune-ca` without a restart. A bundle that is briefly unreadable
+        keeps the context already in use."""
+        try:
+            stamp = None
+            if self._ca_file:
+                info = os.stat(self._ca_file)
+                stamp = (info.st_mtime_ns, info.st_ino)
+            if self._ctx is None or stamp != self._ca_stamp:
+                self._ctx = build_client_ssl_context(self._ca_file, verify=self._verify)
+                self._ca_stamp = stamp
+        except OSError as exc:
+            if self._ctx is None:
+                raise TransportError(type(exc).__name__) from None
 
     # ---- runner-facing (SP) -----------------------------------------------
     def register(self, tool_id: str, esecret: str, cs_tuples: Iterable[dict]) -> None:
@@ -159,6 +164,7 @@ class SPSClient:
             raise TransportError("SPS operation deadline exceeded")
         try:
             payload = (json.dumps(msg) + "\n").encode("utf-8")
+            self._load_context()
             try:
                 with connect_socket(self.host, self.port, budget) as raw_sock:
                     budget.remaining()

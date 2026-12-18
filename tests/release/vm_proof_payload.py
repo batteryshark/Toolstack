@@ -281,7 +281,7 @@ ONEBOX_CHECK = (
     "assert pathlib.Path('/app/tools/echo_mcp/toolyard.toml').is_file(); "
     "from admin import auth,settings; "
     "settings.write_password_hash(auth.hash_password('vm-proof-fake-only')); "
-    "settings.rotate_session_secret(); assert settings.read_password_hash() is not None"
+    "settings.rotate_session_key(); assert settings.read_password_hash() is not None"
 )
 ECHO_CHECK = "import sps.tool_sdk,pathlib,tomllib; p=pathlib.Path('/app/toolyard.toml'); assert p.is_file(); assert tomllib.loads(p.read_text())['id']"
 

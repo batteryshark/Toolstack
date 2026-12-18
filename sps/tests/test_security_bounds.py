@@ -171,7 +171,7 @@ class SecurityBounds(unittest.TestCase):
                     def capture(reader, sock, budget):
                         original(reader, sock, budget)
                         readers.append(reader)
-                    with mock.patch("sps.transport.ssl.create_default_context", return_value=verified), mock.patch.object(transport._Reader, "__init__", capture):
+                    with mock.patch("sps.transport.build_client_ssl_context", return_value=verified), mock.patch.object(transport._Reader, "__init__", capture):
                         start = time.monotonic()
                         with self.assertRaises(RuntimeError):
                             plugin.get_secret("key", "item")
@@ -219,7 +219,7 @@ class SecurityBounds(unittest.TestCase):
                         def capture(reader, sock, budget):
                             original(reader, sock, budget)
                             readers.append(reader)
-                        with mock.patch("sps.transport.ssl.create_default_context", return_value=verified), mock.patch.object(transport._Reader, "__init__", capture):
+                        with mock.patch("sps.transport.build_client_ssl_context", return_value=verified), mock.patch.object(transport._Reader, "__init__", capture):
                             start = time.monotonic()
                             self.assertEqual(plugin.get_secret("key", "item"), value)
                             self.assertGreaterEqual(time.monotonic()-start, .09)

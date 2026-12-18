@@ -24,7 +24,7 @@ class Defects(unittest.TestCase):
         for entries in ([entry, entry], [{**entry, "item": ""}]):
             with self.assertRaises(handlers.BadRegistration):
                 handlers.parse_cs_tuples(entries)
-        ctx = SimpleNamespace(config=SimpleNamespace(sp_secret="fake"),
+        ctx = SimpleNamespace(config=SimpleNamespace(sp_secret="fake", sp_secret_previous=""),
                               store=ToolRegistrationStore())
         with self.assertRaises(handlers.BadRegistration):
             handlers.handle_register(ctx, {"spsecret": "fake", "toolid": "tool",
@@ -142,15 +142,19 @@ class Defects(unittest.TestCase):
                 with self.assertRaises(OSError):
                     audit.event("ping")
 
-    def test_vault_parent_fsync_and_legacy_parameter_reload(self):
+    def test_vault_parent_fsync_and_authenticated_header(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "vault"
             vault = _Vault.init(path, "fake-pass")
-            envelope = json.loads(path.read_text())
-            for key in ("n", "r", "p"):
-                envelope[key] = str(envelope[key])
+            sealed = path.read_text()
+            # The header is AAD: rewriting it, even to an equal value of another
+            # type, is tampering.
+            envelope = json.loads(sealed)
+            envelope["n"] = str(envelope["n"])
             path.write_text(json.dumps(envelope))
-            vault = _Vault(path, "fake-pass")
+            with self.assertRaisesRegex(RuntimeError, "corrupted/tampered"):
+                _Vault(path, "fake-pass")
+            path.write_text(sealed)
             self.assertIsNone(vault.get("tool", "field"))
             observed = []
             fsync = os.fsync

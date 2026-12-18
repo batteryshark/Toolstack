@@ -5,6 +5,9 @@ Subcommands:
   - init:    generate a starter sps.env + self-signed cert/key + CA bundle;
             idempotent (refuses to overwrite an existing config).
   - vault-set / vault-get: operator provisioning against the localfile plugin.
+  - rekey-vault: re-encrypt the localfile vault (new salt, passphrase, parameters).
+  - tls-stage / tls-promote / tls-prune-ca: replace the certificate without
+            breaking running tools. regen-tls does all three at once and does break them.
 
 The serve subcommand blocks (HTTPServer.serve_forever) until SIGTERM.
 """
@@ -14,11 +17,11 @@ import argparse
 import json
 import os
 import secrets
-import subprocess
+import shutil
 import sys
 from pathlib import Path
 
-from . import audit, config as cfgmod
+from . import audit, config as cfgmod, tls
 from .plugins import loader as plugin_loader
 from .server import AppContext, build_server
 from .store import ToolRegistrationStore
@@ -68,24 +71,16 @@ def _write_boot_id(path: Path, boot_id: str | None = None) -> str:
     return boot_id
 
 
-def maybe_generate_tls_material(cert_path: str, key_path: str, ca_path: str, subj: str) -> bool:
+def maybe_generate_tls_material(cert_path: str, key_path: str, ca_path: str, subj: str, *,
+                                key_type: str = tls.DEFAULT_KEY_TYPE,
+                                days: int = tls.DEFAULT_DAYS) -> bool:
     """Idempotent: returns False if all three files exist (nothing to do),
-    True if OpenSSL was run to produce them. The CA path is generated as the
-    self-signed cert in dev; production replaces with a real CA file.
+    True if OpenSSL was run to produce them. The self-signed certificate is its
+    own CA bundle; production may replace it with a real CA file.
     """
     if os.path.exists(cert_path) and os.path.exists(key_path) and os.path.exists(ca_path):
         return False
-    # Self-signed cert generated for both server and CA-verify (dev/single-host).
-    # `-addext subjectAltName=IP:127.0.0.1,DNS:localhost` is required: Python's
-    # ssl module rejects CN-only certs for hostname/IP verification (RFC 6125).
-    cmd = [
-        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-        "-keyout", key_path, "-out", cert_path,
-        "-days", "3650", "-subj", subj,
-        "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
-    ]
-    subprocess.run(cmd, check=True, capture_output=True, umask=0o077)
-    # Copy the cert as the CA bundle (self-signed == own CA in dev).
+    tls.generate_self_signed(cert_path, key_path, subj, key_type=key_type, days=days)
     if not os.path.exists(ca_path):
         fd = os.open(ca_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with open(cert_path, "rb") as f, os.fdopen(fd, "wb") as g:
@@ -94,22 +89,18 @@ def maybe_generate_tls_material(cert_path: str, key_path: str, ca_path: str, sub
 
 
 def warn_certificate_expiry(cert_path: str) -> None:
-    import ssl
     import time
-    cert = ssl._ssl._test_decode_cert(cert_path)
-    if ssl.cert_time_to_seconds(cert["notAfter"]) - time.time() < 30 * 86400:
-        print("sps: TLS certificate expires in fewer than 30 days; renew and restart clients", file=sys.stderr)
+    if tls.cert_expiry_epoch(cert_path) - time.time() < 30 * 86400:
+        print("sps: TLS certificate expires in fewer than 30 days; run `sps tls-stage`", file=sys.stderr)
 
 
 def _cmd_serve(args) -> None:
     """Run the SPS server. Mode-0600 re-check fails closed."""
     cfg_path = args.config
     cfg = cfgmod.load_config(cfg_path)  # raises ConfigModeError or FileNotFoundError
-    import ssl as _ssl
     if not cfg.sp_tls_cert or not cfg.sp_tls_key:
         raise ValueError("SPS requires TLS certificate and key")
-    ssl_ctx = _ssl.SSLContext(_ssl.PROTOCOL_TLS_SERVER)
-    ssl_ctx.load_cert_chain(certfile=cfg.sp_tls_cert, keyfile=cfg.sp_tls_key)
+    ssl_ctx = tls.build_server_ssl_context(cfg.sp_tls_cert, cfg.sp_tls_key)
     warn_certificate_expiry(cfg.sp_tls_cert)
     plugin = plugin_loader.load_plugin(cfg)
     plugin.connect()
@@ -145,28 +136,86 @@ def _cmd_serve(args) -> None:
         server.server_close()
 
 
-def _cmd_regen_tls(args) -> None:
-    """Regenerate the self-signed TLS cert/key/CA bundle. Existing sps.env is
-    preserved (SP_SECRET unchanged). Idempotent: rerun is a no-op. Operators
-    who replaced the self-signed cert with one from a real CA should not run
-    this -- it will overwrite their cert."""
-    import shutil
-    cfg_path = args.config
-    base_dir = os.path.dirname(cfg_path) or "."
-    cert = os.path.join(base_dir, "sps.crt")
-    key = os.path.join(base_dir, "sps.key")
-    ca = os.path.join(base_dir, "sps-ca.crt")
+# --- certificate rotation -----------------------------------------------------
+# stage:   make the next certificate and add it to the CA bundle, so every
+#          running client trusts both (clients reload the bundle on change).
+# promote: put the next certificate in place; restart SPS to serve it.
+# prune:   drop every certificate but the served one from the CA bundle.
+
+def _tls_files(args) -> tuple[cfgmod.Config, str, str, str]:
     if shutil.which("openssl") is None:
-        print("openssl is required for `sps regen-tls`", file=sys.stderr)
-        sys.exit(3)
-    for p in (cert, key, ca):
-        if os.path.exists(p):
-            os.remove(p)
-    maybe_generate_tls_material(cert, key, ca, "/CN=127.0.0.1")
-    if os.geteuid() == 0:
-        # Match sps.env's mode-0600 posture; the key is the sensitive half.
-        os.chmod(key, 0o600)
-    print(f"regenerated {cert}, {key}, {ca} (SP_SECRET and sps.env unchanged)")
+        raise SystemExit("openssl is required for SPS TLS commands")
+    cfg = cfgmod.load_config(args.config)
+    if not (cfg.sp_tls_cert and cfg.sp_tls_key and cfg.sp_tls_ca):
+        raise SystemExit("SP_TLS_CERT, SP_TLS_KEY and SP_TLS_CA must be set to manage TLS files")
+    return cfg, cfg.sp_tls_cert, cfg.sp_tls_key, cfg.sp_tls_ca
+
+
+def _tls_stage(args) -> tuple[str, str, str]:
+    cfg, cert, key, ca = _tls_files(args)
+    key_type = args.key_type or cfg.sp_tls_key_type
+    days = args.days or cfg.sp_tls_days
+    tls.generate_self_signed(cert + ".next", key + ".next", "/CN=127.0.0.1",
+                             key_type=key_type, days=days)
+    trusted = tls.read_pem_certs(ca) if os.path.exists(ca) else []
+    tls.write_ca_bundle(ca, trusted + tls.read_pem_certs(cert + ".next"))
+    return cert, key, ca
+
+
+def _tls_promote(cert: str, key: str) -> None:
+    if not (os.path.exists(cert + ".next") and os.path.exists(key + ".next")):
+        raise SystemExit("no staged certificate; run `sps tls-stage` first")
+    for path, mode in ((key, 0o600), (cert, 0o644)):
+        with open(path + ".next", "rb") as staged:
+            tls.replace_file(path, staged.read(), mode)
+        os.unlink(path + ".next")
+
+
+def _cmd_tls_stage(args) -> None:
+    cert, _, ca = _tls_stage(args)
+    print(f"staged {cert}.next and added it to {ca}; running clients now trust both. "
+          "Next: `sps tls-promote`, then restart SPS.")
+
+
+def _cmd_tls_promote(args) -> None:
+    _, cert, key, _ = _tls_files(args)
+    _tls_promote(cert, key)
+    print(f"promoted {cert}; restart SPS to serve it, then `sps tls-prune-ca`.")
+
+
+def _cmd_tls_prune_ca(args) -> None:
+    _, cert, _, ca = _tls_files(args)
+    tls.write_ca_bundle(ca, tls.read_pem_certs(cert))
+    print(f"{ca} now trusts only {cert}")
+
+
+def _cmd_regen_tls(args) -> None:
+    """Replace the certificate, key and CA bundle at once. Clients stop trusting
+    the old certificate immediately, so SPS must restart; use the three staged
+    commands when running tools must keep working. Overwrites a certificate
+    issued by a real CA."""
+    cert, key, ca = _tls_stage(args)
+    _tls_promote(cert, key)
+    tls.write_ca_bundle(ca, tls.read_pem_certs(cert))
+    print(f"regenerated {cert}, {key}, {ca} (SP_SECRET and sps.env unchanged); restart SPS")
+
+
+def _cmd_rekey_vault(args) -> None:
+    """Re-encrypt the localfile vault with a fresh salt and this build's KDF
+    parameters. The passphrase changes when SP_VAULT_PASSPHRASE_NEW (or
+    SP_VAULT_PASSPHRASE_NEW_FILE) is set. Stop SPS first."""
+    cfg = cfgmod.load_config(args.config)
+    if cfg.sp_plugin != "localfile" or cfg.localfile is None:
+        raise SystemExit("sps rekey-vault requires SP_PLUGIN=localfile")
+    from .paths import read_private
+    from .plugins.localfile import _Vault, _vault_passphrase
+    passphrase = _vault_passphrase()
+    new = os.environ.get("SP_VAULT_PASSPHRASE_NEW")
+    if os.environ.get("SP_VAULT_PASSPHRASE_NEW_FILE"):
+        new = read_private(os.environ["SP_VAULT_PASSPHRASE_NEW_FILE"]).strip()
+    _Vault(cfg.localfile.vault_file, passphrase).rekey(new or passphrase, backup=args.backup)
+    changed = "new passphrase, " if new and new != passphrase else ""
+    print(f"rekeyed {cfg.localfile.vault_file} ({changed}fresh salt)")
 
 
 def _cmd_init_vault(args) -> None:
@@ -205,7 +254,6 @@ def _cmd_init_vault(args) -> None:
 
 def _cmd_init(args) -> None:
     """Generate a starter sps.env + cert/key/CA. Idempotent on the env file."""
-    import shutil
     cfg_path = args.config
     if os.path.lexists(cfg_path):
         print(f"{cfg_path}: already exists; not overwriting", file=sys.stderr)
@@ -308,9 +356,24 @@ def main() -> None:
     p_iv.add_argument("--force", action="store_true",
                       help="re-initialize an existing vault (destroys all stored secrets)")
     p_iv.set_defaults(func=_cmd_init_vault)
-    p_regen = sub.add_parser("regen-tls", help="regenerate the TLS cert/key/CA (sps.env kept)")
-    p_regen.add_argument("--config", default="/etc/toolstack/sps.env")
-    p_regen.set_defaults(func=_cmd_regen_tls)
+    for name, func, text in (
+            ("tls-stage", _cmd_tls_stage, "create the next TLS cert and trust it alongside the current one"),
+            ("regen-tls", _cmd_regen_tls, "replace the TLS cert/key/CA at once (breaks running clients)")):
+        p_tls = sub.add_parser(name, help=text)
+        p_tls.add_argument("--config", default="/etc/toolstack/sps.env")
+        p_tls.add_argument("--key-type", choices=tuple(tls.KEY_TYPES), help="default: SP_TLS_KEY_TYPE")
+        p_tls.add_argument("--days", type=int, help="default: SP_TLS_DAYS")
+        p_tls.set_defaults(func=func)
+    for name, func, text in (
+            ("tls-promote", _cmd_tls_promote, "serve the staged TLS cert (then restart SPS)"),
+            ("tls-prune-ca", _cmd_tls_prune_ca, "trust only the served TLS cert")):
+        p_tls = sub.add_parser(name, help=text)
+        p_tls.add_argument("--config", default="/etc/toolstack/sps.env")
+        p_tls.set_defaults(func=func)
+    p_rekey = sub.add_parser("rekey-vault", help="re-encrypt the localfile vault (stop SPS first)")
+    p_rekey.add_argument("--config", default="/etc/toolstack/sps.env")
+    p_rekey.add_argument("--backup", help="keep the previous envelope here (0600; must not exist)")
+    p_rekey.set_defaults(func=_cmd_rekey_vault)
     p_serve = sub.add_parser("serve", help="run the SPS server")
     p_serve.add_argument("--config", default="/etc/toolstack/sps.env")
     p_serve.set_defaults(func=_cmd_serve)

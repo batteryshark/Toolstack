@@ -2,7 +2,6 @@
 import json
 import socket
 import ssl
-import subprocess
 import tempfile
 import threading
 import unittest
@@ -11,6 +10,7 @@ from pathlib import Path
 
 from sps.config import Config
 from sps.handlers import HandlerContext
+from sps import tls
 from sps.server import build_server
 from sps.store import ToolRegistrationStore
 
@@ -18,19 +18,11 @@ from sps.store import ToolRegistrationStore
 def _gen_self_signed(tmpdir: Path, name: str = "cert") -> tuple[str, str]:
     cert = tmpdir / f"{name}.crt"
     key = tmpdir / f"{name}.key"
-    subprocess.run([
-        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-        "-keyout", str(key), "-out", str(cert),
-        "-days", "1", "-subj", "/CN=localhost",
-        "-addext", "subjectAltName = IP:127.0.0.1,DNS:localhost",
-    ], check=True, capture_output=True)
+    tls.generate_self_signed(str(cert), str(key), "/CN=localhost", days=1)
     return str(cert), str(key)
 
 
-def _tls_context(cert_path: str, key_path: str) -> ssl.SSLContext:
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
-    return ctx
+_tls_context = tls.build_server_ssl_context
 
 
 class _FakePlugin:
@@ -52,10 +44,7 @@ class _FakeAudit:
 
 
 def _open_client_ssl_context() -> ssl.SSLContext:
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    return ctx
+    return tls.build_client_ssl_context(verify=False)
 
 
 def _send(port: int, msg: dict) -> dict:

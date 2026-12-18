@@ -11,7 +11,7 @@ same-account host processes still have file/memory access. See
 ## Protocol and storage
 
 One JSON line in/out over verified TLS/TCP, not HTTP. Localfile uses scrypt and
-Fernet authenticated encryption at rest. SPS decrypts values into memory and tools
+AES-256-GCM authenticated encryption at rest. SPS decrypts values into memory and tools
 cache plaintext. TLS protects transport, not endpoint memory. Registrations are
 volatile; SPS restart needs runner re-registration and failed-recovery retries.
 Revocation does not erase already cached values.
@@ -68,9 +68,18 @@ separate concern; storing a returned token does not automatically hide the respo
 
 Both provisioning commands accept `SP_VAULT_PASSPHRASE_FILE` as well as the direct
 environment value (the direct value takes precedence for these commands and the
-runtime plugin). New vaults use scrypt N=65536, r=8, p=1 with a 128 MiB memory
-ceiling. Existing vaults retain their stored parameters on reads and writes.
-`init-vault --force` destroys existing contents; it is not an in-place re-key.
+runtime plugin). Vaults use scrypt N=65536, r=8, p=1 with a 128 MiB memory
+ceiling and envelope version 2: the file names its cipher, KDF and parameters, and
+that header is authenticated with the ciphertext. Weaker parameters and any other
+envelope are refused. `init-vault --force` destroys existing contents.
+
+To change the passphrase or pick up new parameters, stop SPS and run
+`sps rekey-vault --config ... --backup PATH`. It writes a fresh salt, changes the
+passphrase when `SP_VAULT_PASSPHRASE_NEW` (or `SP_VAULT_PASSPHRASE_NEW_FILE`) is
+set, and proves the new envelope opens before replacing the old one.
+
+A version 1 (Fernet) vault from Toolstack 0.1.0 is not readable. Convert it once,
+with SPS stopped: `scripts/migrate_vault_v1_to_v2.py --config ... --backup PATH`.
 
 ## Providers and operations
 
@@ -95,9 +104,26 @@ Writes above 65536 UTF-8 bytes return `Bad request` before reaching the provider
 set top-level `SP_MAX_VALUE_BYTES` to a positive TOML integer to change the limit.
 The wire's 1 MiB request limit still applies. Non-loopback `SP_HOST` requires
 explicit top-level `SP_ALLOW_NONLOOPBACK = "1"`; loopback remains the default.
-New self-signed loopback certificates last ten years; startup warns when fewer
-than 30 days remain. Existing certificates are not changed automatically. Use
-`regen-tls`, restart SPS, and redistribute the new CA to clients when rotating.
+SPS and its clients speak TLS 1.3 only. Self-signed loopback certificates are
+ECDSA P-256 and last 365 days by default; top-level `SP_TLS_KEY_TYPE`
+(`ecdsa-p256`, `ed25519`, `rsa-3072`, `mldsa65`) and `SP_TLS_DAYS` change that, and
+startup warns when fewer than 30 days remain. Replace a certificate without
+stopping tools:
+
+```bash
+sps tls-stage --config ...     # next cert; CA bundle now trusts old and new
+sps tls-promote --config ...   # next cert becomes the served cert
+systemctl restart toolstack-sps
+sps tls-prune-ca --config ...  # CA bundle trusts only the served cert
+```
+
+Running clients reload the CA bundle when the file changes. `regen-tls` does all
+three steps at once and breaks every client until it restarts.
+
+To rotate `SP_SECRET`, put the old value in top-level `SP_SECRET_PREVIOUS`, set the
+new `SP_SECRET`, restart SPS, restart its callers, then remove `SP_SECRET_PREVIOUS`.
+[`crypto-policy.json`](crypto-policy.json) lists every approved algorithm, where
+each secret lives and how it rotates.
 The SDK's fake test path refuses to run whenever `TOOLSTACK_E_SECRET` is present.
 
 On restart, check SPS readiness then runner recovery before invoking tools. A

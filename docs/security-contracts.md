@@ -14,8 +14,12 @@ enforcement. The accepted Linux functional witness is bounded as described in th
 [runtime matrix](runtime-matrix.md). The bounded retained-wheel clean-install check
 passed; installed-service deployment and live provider certification remain unproved.
 
-Admin session and CSRF HMACs use separate `session|` and `csrf-v1|` purpose
-contexts; legacy tokens are rejected. Malformed session values, non-ASCII signatures
+Admin session and CSRF HMACs use separate `session-v2|` and `csrf-v2|` purpose
+contexts. Session tokens are `v2|<kid>|<user>|<exp>|<sid>|<hmac>` and name the
+key that signed them; `session.key` is a keyring of the active key and, during a
+rotation's grace period, the one it replaced. Unversioned tokens and a raw
+`session.key` are rejected, never read. Approved algorithms, custody and rotation
+for every secret are in [`crypto-policy.json`](crypto-policy.json). Malformed session values, non-ASCII signatures
 and non-ASCII CSRF tokens fail closed. This is a defensive contract, not evidence
 of an exploitable login bypass or unauthenticated oracle. Runner network-policy
 tool IDs use whole-string `fullmatch` validation rather than prefix matching.

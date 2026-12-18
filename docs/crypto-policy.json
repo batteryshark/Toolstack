@@ -1,0 +1,45 @@
+{
+  "policy_version": 1,
+  "reviewed": "2026-12-18",
+  "summary": "What Toolstack may use, where each secret lives, and what crosses each boundary. tests/release/test_crypto_policy.py pins the code to this file.",
+  "approved": {
+    "kdf": {"name": "scrypt", "min_n": 65536, "r": 8, "p": 1, "max_memory_bytes": 134217728},
+    "aead": ["aes-256-gcm"],
+    "mac": ["hmac-sha256"],
+    "hash": ["sha256"],
+    "tls": {
+      "min_version": "TLSv1.3",
+      "certificate_key_types": ["ecdsa-p256", "ed25519", "rsa-3072", "mldsa65"],
+      "default_certificate_key_type": "ecdsa-p256",
+      "default_certificate_days": 365,
+      "max_certificate_days": 825
+    }
+  },
+  "forbidden": [
+    {"what": "Fernet (AES-128-CBC + HMAC-SHA256)", "since": "1.0.0", "exception": "scripts/migrate_vault_v1_to_v2.py reads it once, offline"},
+    {"what": "RSA-2048 and any certificate longer than 825 days", "since": "1.0.0"},
+    {"what": "TLS 1.2 and earlier on connections Toolstack opens or accepts through sps.tls", "since": "1.0.0"},
+    {"what": "unversioned admin session tokens and raw session.key secrets", "since": "1.0.0"},
+    {"what": "scrypt below N=65536 for new hashes and for any vault", "since": "1.0.0"}
+  ],
+  "quantum_exposure": {
+    "harvest_now_decrypt_later": "Low. Secrets cross only loopback TLS 1.3; at-rest protection is symmetric (AES-256-GCM, scrypt), which Grover does not break at these sizes.",
+    "signatures": "The loopback certificate is the only asymmetric key. It lives at most 365 days and its type is a flag, so moving to mldsa65 is `sps tls-stage --key-type mldsa65` once every tool's OpenSSL is 3.5 or newer."
+  },
+  "artifacts": [
+    {"name": "localfile vault", "path": "/var/lib/toolstack/sps.vault.json", "protects": "tool secrets", "algorithms": ["scrypt", "aes-256-gcm"], "custody": "0600 service account; passphrase in SP_VAULT_PASSPHRASE or a 0600 file", "format": "envelope version 2 naming cipher, kdf and parameters; header authenticated as AAD", "rotate": "sps rekey-vault (SPS stopped)"},
+    {"name": "SPS TLS key, certificate and CA bundle", "path": "/etc/toolstack/sps.key, sps.crt, sps-ca.crt", "protects": "loopback SPS transport", "algorithms": ["ecdsa-p256", "TLSv1.3"], "custody": "key 0600; bundle may hold two certificates during a rollover", "rotate": "sps tls-stage, tls-promote, restart SPS, tls-prune-ca; clients reload the bundle without restarting"},
+    {"name": "SP_SECRET", "path": "/etc/toolstack/sps.env", "protects": "runner registration authority over SPS", "algorithms": ["256-bit random", "constant-time compare"], "custody": "0600; refused at any other mode", "rotate": "move the old value to SP_SECRET_PREVIOUS, set the new one, restart SPS, restart callers, clear SP_SECRET_PREVIOUS"},
+    {"name": "E_SECRET and channel secret", "path": "process memory and runner state", "protects": "one tool's SPS reads and its action channel", "algorithms": ["512-bit random", "constant-time compare"], "custody": "minted per tool start; never written by SPS", "rotate": "restart the tool"},
+    {"name": "admin session keyring", "path": "/var/lib/toolstack/admin/session.key", "protects": "admin web and API sessions, CSRF tokens", "algorithms": ["hmac-sha256"], "custody": "0600 JSON {active, previous}; tokens are v2|kid|user|exp|sid|mac", "rotate": "python3 -m admin rotate-session-key (12h grace) or --hard"},
+    {"name": "admin password hash", "path": "/var/lib/toolstack/admin/password.hash", "protects": "admin login", "algorithms": ["scrypt"], "custody": "0600; parameters stored with the hash", "rotate": "python3 -m admin set-password; weaker stored parameters are rehashed at the next login"},
+    {"name": "broker caller tokens", "path": "/var/lib/toolstack/broker/broker.sqlite3", "protects": "agent access to the broker", "algorithms": ["256-bit random", "sha256"], "custody": "only the SHA-256 of each token is stored", "rotate": "brokerctl rotate-token or the admin panel"}
+  ],
+  "endpoints": [
+    {"name": "local tools", "direction": "tool -> SPS", "transport": "TLS 1.3 on 127.0.0.1:8743, verified against sps-ca.crt", "authentication": "E_SECRET in the request body", "owner": "Toolstack"},
+    {"name": "remote CLI and MCP", "direction": "agent -> broker", "transport": "HTTP on 127.0.0.1:8765; anything off-host is the operator's tunnel (tailnet or SSH), which Toolstack neither provides nor checks", "authentication": "bearer caller token", "owner": "operator for the tunnel"},
+    {"name": "macapp and desktop", "direction": "operator app -> admin", "transport": "HTTP on 127.0.0.1:8780 or the operator's tunnel", "authentication": "v2 session token from /api/login", "owner": "operator for the tunnel"},
+    {"name": "nod", "direction": "broker -> Nod server", "transport": "the URL in TOOLSTACK_NOD_URL, HTTPS or HTTP, with the platform's default TLS settings", "authentication": "bearer issuer token", "note": "Toolstack trusts the Nod server's decision and does not verify decision signatures; receipts are verified offline with nod-verify", "owner": "Nod"},
+    {"name": "Vault and Infisical", "direction": "SPS -> secrets provider", "transport": "TLS 1.3, system trust store; HTTP only to loopback", "authentication": "provider token or client credentials from sps.env", "owner": "provider"}
+  ]
+}

@@ -1,10 +1,12 @@
 """Encrypted local file plugin for SPS.
 
-The local-file production path: an AES-encrypted-at-rest vault on disk.
-Phase 5: the encryption layer (scrypt + Fernet) was lifted wholesale from
-`toolyard.secrets.VaultBackend` so the SPS plugin has no dependency on
-the legacy toolyard secrets module. The envelope format, KDF parameters,
-and operator UX (vault-init / vault-set) are unchanged.
+An encrypted-at-rest vault on disk: scrypt derives a 256-bit key from the
+operator passphrase and AES-256-GCM seals the JSON payload. The envelope names
+its own cipher, KDF and parameters, and that header is authenticated as AAD, so
+a later algorithm or parameter change is `sps rekey-vault`, not a format break.
+
+This runtime reads and writes envelope version 2 only. A version 1 (Fernet)
+vault is converted once, offline, by `scripts/migrate_vault_v1_to_v2.py`.
 
 `cryptography` is imported lazily so the SPS stays stdlib-only when the
 localfile plugin isn't used.
@@ -15,7 +17,6 @@ import base64
 import hashlib
 import json
 import os
-import tempfile
 import fcntl
 import threading
 from contextlib import contextmanager
@@ -26,34 +27,46 @@ from ..paths import atomic_write, open_private, private_parent, read_private, va
 from .base import SPSSecretsPlugin
 
 
-# --- Encryption layer (lifted from toolyard/secrets.py:90-176) ----------------
+# --- Encryption layer ---------------------------------------------------------
 
-_VAULT_VERSION = 1
-_SCRYPT_N = 2 ** 16            # New vaults use ~64 MiB of memory.
+_VAULT_VERSION = 2
+_CIPHER = "aes-256-gcm"
+_KDF = "scrypt"
+_SCRYPT_N = 2 ** 16            # ~64 MiB; also the floor this runtime accepts.
 _SCRYPT_R = 8
 _SCRYPT_P = 1
 _SCRYPT_MAXMEM = 128 * 1024 * 1024  # Includes implementation overhead.
+_HEADER_KEYS = ("version", "cipher", "kdf", "salt", "n", "r", "p")
+_MIGRATE = "scripts/migrate_vault_v1_to_v2.py"
 
 
-def _fernet():
+def _aesgcm():
     try:
-        from cryptography.fernet import Fernet, InvalidToken
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     except ModuleNotFoundError as exc:
         raise RuntimeError(
             "the localfile SPS plugin needs the 'cryptography' package. "
             "Install the extra: pip install 'toolstack[vault]'"
         ) from exc
-    return Fernet, InvalidToken
+    return AESGCM, InvalidTag
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode("ascii")
 
 
 def _vault_key(passphrase: str, salt: bytes, n: int = _SCRYPT_N,
                r: int = _SCRYPT_R, p: int = _SCRYPT_P) -> bytes:
+    """32 raw key bytes. Parameters below the policy floor are refused."""
+    if n < _SCRYPT_N or r < _SCRYPT_R or p < _SCRYPT_P:
+        raise RuntimeError(f"vault: KDF parameters below policy (n={n}, r={r}, p={p}); "
+                           "raise them with `sps rekey-vault`")
     try:
-        dk = hashlib.scrypt(passphrase.encode("utf-8"), salt=salt, n=n, r=r, p=p,
-                            dklen=32, maxmem=_SCRYPT_MAXMEM)
+        return hashlib.scrypt(passphrase.encode("utf-8"), salt=salt, n=n, r=r, p=p,
+                              dklen=32, maxmem=_SCRYPT_MAXMEM)
     except (ValueError, OverflowError) as exc:
         raise RuntimeError(f"vault: unsupported KDF parameters (n={n}, r={r}, p={p})") from exc
-    return base64.urlsafe_b64encode(dk)
 
 
 def _vault_passphrase() -> str:
@@ -76,19 +89,58 @@ def _vault_passphrase() -> str:
     )
 
 
+def _header(salt: bytes, params: tuple[int, int, int]) -> dict:
+    n, r, p = params
+    return {"version": _VAULT_VERSION, "cipher": _CIPHER, "kdf": _KDF,
+            "salt": _b64(salt), "n": n, "r": r, "p": p}
+
+
+def _aad(header: dict) -> bytes:
+    """The canonical header bytes authenticated with the ciphertext."""
+    return json.dumps({key: header[key] for key in _HEADER_KEYS},
+                      sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _seal(salt: bytes, key: bytes, data: dict, params: tuple[int, int, int]) -> bytes:
+    AESGCM, _ = _aesgcm()
+    header = _header(salt, params)
+    nonce = os.urandom(12)  # fresh per write; never reused under one key
+    sealed = AESGCM(key).encrypt(nonce, json.dumps(data).encode("utf-8"), _aad(header))
+    envelope = {**header, "nonce": _b64(nonce), "ciphertext": _b64(sealed)}
+    return json.dumps(envelope, indent=2).encode("utf-8")
+
+
+def _parse(blob: str | bytes, where) -> dict:
+    """A validated version 2 envelope, or a refusal that names the fix."""
+    envelope = json.loads(blob)
+    if not isinstance(envelope, dict):
+        raise RuntimeError(f"vault {where}: not a vault envelope")
+    version = envelope.get("version")
+    if version == 1:
+        raise RuntimeError(f"vault {where}: version 1 (Fernet) is no longer readable; "
+                           f"convert it once with {_MIGRATE}")
+    if version != _VAULT_VERSION or envelope.get("cipher") != _CIPHER or envelope.get("kdf") != _KDF:
+        raise RuntimeError(
+            f"vault {where}: unsupported envelope (version={version!r}, "
+            f"cipher={envelope.get('cipher')!r}, kdf={envelope.get('kdf')!r})")
+    return envelope
+
+
+def _open(envelope: dict, key: bytes, where) -> dict:
+    AESGCM, InvalidTag = _aesgcm()
+    try:
+        plaintext = AESGCM(key).decrypt(base64.urlsafe_b64decode(envelope["nonce"]),
+                                        base64.urlsafe_b64decode(envelope["ciphertext"]),
+                                        _aad(envelope))
+    except (InvalidTag, KeyError, ValueError) as exc:
+        raise RuntimeError(
+            f"vault {where}: wrong passphrase or the file is corrupted/tampered") from exc
+    return json.loads(plaintext)
+
+
 def _write_vault(path: Path, salt: bytes, key: bytes, data: dict,
                  params: tuple[int, int, int] = (_SCRYPT_N, _SCRYPT_R, _SCRYPT_P)) -> None:
-    Fernet, _ = _fernet()
-    n, r, p = params
-    token = Fernet(key).encrypt(json.dumps(data).encode("utf-8"))
-    envelope = {
-        "version": _VAULT_VERSION, "kdf": "scrypt",
-        "salt": base64.urlsafe_b64encode(salt).decode("ascii"),
-        "n": n, "r": r, "p": p,
-        "ciphertext": token.decode("ascii"),
-    }
-    blob = json.dumps(envelope, indent=2).encode("utf-8")
-    atomic_write(path, blob)
+    atomic_write(path, _seal(salt, key, data, params))
 
 
 @contextmanager
@@ -104,9 +156,7 @@ def _file_lock(path):
 
 
 class _Vault:
-    """Encrypted-at-rest store: {tool_id: {field: value}}. JSON envelope
-    (scrypt salt+params, Fernet ciphertext). Phase 5: the class formerly
-    known as ``toolyard.secrets.VaultBackend``; same envelope, same KDF."""
+    """Encrypted-at-rest store: {tool_id: {field: value}}."""
 
     def __init__(self, path: str | Path, passphrase: str) -> None:
         self._path = Path(path)
@@ -116,40 +166,22 @@ class _Vault:
             raise FileNotFoundError(
                 f"no vault at {self._path}: create one with `python3 -m sps.cli init`"
             )
-        envelope = json.loads(read_private(self._path))
-        if envelope.get("version") != _VAULT_VERSION:
-            raise RuntimeError(
-                f"vault {self._path}: unsupported version {envelope.get('version')!r} "
-                f"(this build writes v{_VAULT_VERSION})"
-            )
+        envelope = _parse(read_private(self._path), self._path)
         self._salt = base64.urlsafe_b64decode(envelope["salt"])
-        # Derive with the params the vault was WRITTEN with (read back from
-        # the envelope), so changing the compiled-in defaults never bricks an
-        # existing vault.
+        # Derive with the parameters the vault was written with.
         self._params = (int(envelope["n"]), int(envelope["r"]), int(envelope["p"]))
         self._key = _vault_key(passphrase, self._salt, *self._params)
-        self._data = self._decrypt(envelope["ciphertext"])
-
-    def _decrypt(self, token: str) -> dict:
-        Fernet, InvalidToken = _fernet()
-        try:
-            plaintext = Fernet(self._key).decrypt(token.encode("ascii"))
-        except InvalidToken as exc:
-            raise RuntimeError(
-                f"vault {self._path}: wrong passphrase or the file is corrupted/tampered"
-            ) from exc
-        return json.loads(plaintext)
+        self._data = _open(envelope, self._key, self._path)
 
     def _persist(self) -> None:
         _write_vault(self._path, self._salt, self._key, self._data, self._params)
 
     def _reload(self):
-        envelope = json.loads(read_private(self._path))
+        envelope = _parse(read_private(self._path), self._path)
         if (base64.urlsafe_b64decode(envelope["salt"]) != self._salt or
-                envelope["version"] != _VAULT_VERSION or
                 tuple(int(envelope[k]) for k in ("n", "r", "p")) != self._params):
             raise RuntimeError("vault encryption parameters changed; reconnect required")
-        self._data = self._decrypt(envelope["ciphertext"])
+        self._data = _open(envelope, self._key, self._path)
 
     def get(self, tool_id: str, field: str):
         with self._mutex, _file_lock(self._path):
@@ -177,6 +209,29 @@ class _Vault:
             self._reload()
             return tuple(self._data.get(tool_id, {}).keys())
 
+    def rekey(self, new_passphrase: str, *,
+              params: tuple[int, int, int] = (_SCRYPT_N, _SCRYPT_R, _SCRYPT_P),
+              backup: str | Path | None = None) -> None:
+        """Re-encrypt under a fresh salt, a new passphrase and/or parameters.
+
+        Run with SPS stopped: a running reader holds the old key and refuses
+        the file after it changes. The new envelope is opened in memory before
+        it replaces the old one, and `backup` keeps the previous envelope 0600.
+        """
+        if not new_passphrase:
+            raise ValueError("vault passphrase must not be empty")
+        with self._mutex, _file_lock(self._path):
+            self._reload()
+            salt = os.urandom(16)
+            key = _vault_key(new_passphrase, salt, *params)
+            blob = _seal(salt, key, self._data, params)
+            if _open(_parse(blob, self._path), key, self._path) != self._data:
+                raise RuntimeError("vault rekey: round-trip verification failed; vault unchanged")
+            if backup is not None:
+                _write_backup(backup, read_private(self._path).encode("utf-8"))
+            atomic_write(self._path, blob)
+            self._salt, self._key, self._params = salt, key, params
+
     @classmethod
     def init(cls, path: str | Path, passphrase: str) -> "_Vault":
         if not passphrase:
@@ -190,6 +245,16 @@ class _Vault:
                 raise FileExistsError(f"vault already exists at {p}")
             _write_vault(p, salt, _vault_key(passphrase, salt, *params), {}, params)
         return cls(p, passphrase)
+
+
+def _write_backup(path: str | Path, blob: bytes) -> None:
+    """A private copy that never overwrites an earlier backup."""
+    private_parent(path)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as out:
+        out.write(blob)
+        out.flush()
+        os.fsync(out.fileno())
 
 
 # --- SPS plugin -------------------------------------------------------------

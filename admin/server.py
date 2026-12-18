@@ -43,7 +43,7 @@ def create_app() -> FastAPI:
     # Fail closed: no admin login configured means no app (no default credentials).
     if settings.read_password_hash() is None:
         raise RuntimeError("no admin password set; run: python3 -m admin set-password")
-    secret = settings.load_or_create_session_secret()
+    settings.load_or_create_session_keyring()  # fail at startup, not on the first request
     guard = loginguard.LoginGuard()  # shared by /login and /api/login
     app = FastAPI(title="Toolstack Admin", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -66,15 +66,12 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def session_generation(request: Request, call_next):
-        # Snapshot once per request; never use the startup key after reset.
-        # Missing/unreadable key fails closed, rather than recreating authority.
+        # Snapshot once per request; never use the startup keys after a rotation.
+        # A missing/unreadable keyring fails closed, rather than recreating authority.
         try:
-            key = settings.session_secret_file().read_text(encoding="utf-8").strip()
-            if not key:
-                raise ValueError("empty session generation")
+            request.state.session_keys = settings.read_session_keyring()
         except (OSError, ValueError):
             return JSONResponse({"detail": "Session authority unavailable"}, status_code=503)
-        request.state.session_secret = key
         return await call_next(request)
 
     # --- SPS restart watchdog + startup reconciliation -------------------------
@@ -149,11 +146,11 @@ def create_app() -> FastAPI:
         return request.cookies.get(SESSION_COOKIE)
 
     def current_user(request: Request) -> str | None:
-        return auth.verify_session(session_value(request), request.state.session_secret)
+        return auth.verify_session(session_value(request), request.state.session_keys)
 
     def csrf_for(request: Request) -> str:
         sv = session_value(request)
-        return auth.csrf_token(sv, request.state.session_secret) if sv else ""
+        return auth.csrf_token(sv, request.state.session_keys) if sv else ""
 
     async def read_form(request: Request) -> dict[str, str]:
         # Parse urlencoded bodies ourselves (no python-multipart dependency), as
@@ -163,7 +160,7 @@ def create_app() -> FastAPI:
         return {k: v[-1] if v else "" for k, v in parsed.items()}
 
     def csrf_ok(request: Request, data: dict) -> bool:
-        return auth.verify_csrf(data.get("_csrf"), session_value(request), request.state.session_secret)
+        return auth.verify_csrf(data.get("_csrf"), session_value(request), request.state.session_keys)
 
     def redirect(path: str = "/") -> RedirectResponse:
         return RedirectResponse(path, status_code=303)
@@ -232,10 +229,12 @@ def create_app() -> FastAPI:
             api.audit_login_failure(ip, username)
             return HTMLResponse(views.login_view(error="Invalid username or password"), status_code=401)
         guard.record_success(ip)
+        if auth.needs_rehash(stored):
+            settings.write_password_hash(auth.hash_password(password))
         resp = redirect("/")
         resp.set_cookie(
             SESSION_COOKIE,
-            auth.sign_session(username, request.state.session_secret, settings.session_ttl_seconds()),
+            auth.sign_session(username, request.state.session_keys, settings.session_ttl_seconds()),
             # Secure only when reached over TLS (TOOLSTACK_ADMIN_SECURE_COOKIE=1); loopback http
             # and the container's http-behind-publish would otherwise drop the cookie.
             httponly=True, samesite="strict", secure=settings.cookie_secure(),
@@ -247,7 +246,7 @@ def create_app() -> FastAPI:
         data = await read_form(request)
         if not csrf_ok(request, data):
             return redirect("/")
-        auth.revoke_session(request.cookies.get(SESSION_COOKIE, ""), request.state.session_secret)
+        auth.revoke_session(request.cookies.get(SESSION_COOKIE, ""), request.state.session_keys)
         resp = redirect("/login")
         resp.delete_cookie(SESSION_COOKIE)
         return resp
@@ -899,7 +898,7 @@ def create_app() -> FastAPI:
 
     # JSON operator API (bearer-token auth) for native / automation clients: same ops,
     # JSON face. See admin/api.py (T-029).
-    api.add_api_routes(app, secret, guard)
+    api.add_api_routes(app, guard)
     return app
 
 

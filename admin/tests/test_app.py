@@ -94,7 +94,7 @@ class AdminApp(unittest.TestCase):
         self._login()
         csrf = _csrf(self.client.get("/").text)
         settings.write_password_hash(auth.hash_password("replacement-fake"))
-        settings.rotate_session_secret()
+        settings.rotate_session_key()
         self.assertEqual(self.client.get("/", follow_redirects=False).headers["location"], "/login")
         self.assertEqual(self.client.post("/config", data={"_csrf": csrf, "port": "9999"},
                                           follow_redirects=False).headers["location"], "/login")
@@ -147,9 +147,11 @@ class AdminApp(unittest.TestCase):
 
     def test_malformed_and_wrong_purpose_cookie_redirect_to_login(self):
         expiry = str(int(time.time()) + 60)
-        secret = settings.session_secret_file().read_text().strip()
-        for signature in ("é", auth.csrf_token(expiry, secret)):
-            cookie = base64.urlsafe_b64encode(f"csrf|{expiry}|{signature}".encode()).decode()
+        keys = settings.read_session_keyring()
+        real = auth.sign_session("admin", keys, 60)
+        for signature in ("é", auth.csrf_token(real, keys)):
+            cookie = base64.urlsafe_b64encode(
+                f"v2|{keys.active.kid}|admin|{expiry}|{'0' * 32}|{signature}".encode()).decode()
             self.client.cookies.set("toolstack_admin_session", cookie)
             response = self.client.get("/", follow_redirects=False)
             self.assertEqual(response.status_code, 303)
