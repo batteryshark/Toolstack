@@ -120,8 +120,8 @@ sps tls-prune-ca --config ...  # CA bundle trusts only the served cert
 Running clients reload the CA bundle when the file changes. `regen-tls` does all
 three steps at once and breaks every client until it restarts.
 
-To rotate `SP_SECRET`, put the old value in top-level `SP_SECRET_PREVIOUS`, set the
-new `SP_SECRET`, restart SPS, restart its callers, then remove `SP_SECRET_PREVIOUS`.
+To rotate `SP_SECRET`, change it in `sps.env` and restart SPS and the admin
+together (`deploy/redeploy-toolstack` does).
 [`crypto-policy.json`](crypto-policy.json) lists every approved algorithm, where
 each secret lives and how it rotates.
 The SDK's fake test path refuses to run whenever `TOOLSTACK_E_SECRET` is present.

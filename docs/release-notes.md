@@ -12,8 +12,8 @@ Nothing from 0.1.0 is read at runtime. Upgrade with services stopped:
 | admin password | scrypt N=16384 | scrypt N=65536 | none: rehashed at the next login |
 
 After this, rotations do not need a cutover: `sps rekey-vault`,
-`sps tls-stage` / `tls-promote` / `tls-prune-ca`, `SP_SECRET_PREVIOUS`, and
-`rotate-session-key` (12h grace). [`crypto-policy.json`](crypto-policy.json) is the
+`sps tls-stage` / `tls-promote` / `tls-prune-ca`, and `rotate-session-key`
+(12h grace). [`crypto-policy.json`](crypto-policy.json) is the
 contract, pinned to the code by a release test; CI blocks on Semgrep rules for
 the removed patterns. Nod and the broker database are unchanged.
 

@@ -96,8 +96,6 @@ class Config:
     # Used by `sps tls-stage` / `regen-tls` when no flag overrides them.
     sp_tls_key_type: str = "ecdsa-p256"
     sp_tls_days: int = 365
-    # Accepted alongside SP_SECRET while a rotation is in flight; empty otherwise.
-    sp_secret_previous: str = field(default="", repr=False)
 
 
 def validate_listener(host: str, allow_nonloopback: bool = False) -> None:
@@ -152,9 +150,6 @@ def load_config(path: str | Path) -> Config:
         raise ValueError("SP_MAX_VALUE_BYTES must be a positive integer")
     sp_port = int(_need("SP_PORT"))
     sp_secret = _need("SP_SECRET")
-    sp_secret_previous = data.get("SP_SECRET_PREVIOUS", "")
-    if not isinstance(sp_secret_previous, str):
-        raise ValueError("SP_SECRET_PREVIOUS must be a string")
     from .tls import DEFAULT_DAYS, DEFAULT_KEY_TYPE, KEY_TYPES
     sp_tls_key_type = data.get("SP_TLS_KEY_TYPE", DEFAULT_KEY_TYPE)
     if sp_tls_key_type not in KEY_TYPES:
@@ -222,5 +217,4 @@ def load_config(path: str | Path) -> Config:
         sp_allow_nonloopback=allow_nonloopback,
         sp_tls_key_type=sp_tls_key_type,
         sp_tls_days=sp_tls_days,
-        sp_secret_previous=sp_secret_previous,
     )

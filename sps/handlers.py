@@ -86,11 +86,7 @@ def check_sp(ctx: HandlerContext, msg: dict[str, Any]) -> None:
     val = msg.get(_SP_PREFIX)
     if not isinstance(val, str) or not val:
         raise AuthError(f"{_SP_PREFIX} missing or not a string")
-    ok = constant_time_eq(val, ctx.config.sp_secret)
-    # Only set while the operator is rotating SP_SECRET.
-    if ctx.config.sp_secret_previous:
-        ok |= constant_time_eq(val, ctx.config.sp_secret_previous)
-    if not ok:
+    if not constant_time_eq(val, ctx.config.sp_secret):
         raise AuthError(f"{_SP_PREFIX} mismatch")
 
 

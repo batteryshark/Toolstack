@@ -1,4 +1,4 @@
-"""Certificate and SP_SECRET rollover against a real TLS listener."""
+"""Certificate rollover against a real TLS listener."""
 import json
 import os
 import ssl
@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from sps import cli, handlers, tls
+from sps import cli, tls
 from sps.client import SPSClient, TransportError
 from sps.config import load_config
 from sps.server import build_server
@@ -113,18 +113,6 @@ class Rollover(unittest.TestCase):
             tls.write_ca_bundle(self.ca, [])
         with self.assertRaises(ValueError):
             tls.generate_self_signed(self.cert, self.key, "/CN=x", key_type="rsa-2048")
-
-    def test_previous_sp_secret_is_accepted_only_while_configured(self):
-        def ctx(previous):
-            return SimpleNamespace(config=SimpleNamespace(sp_secret="fake-new", sp_secret_previous=previous))
-        handlers.check_sp(ctx("fake-old"), {"spsecret": "fake-new"})
-        handlers.check_sp(ctx("fake-old"), {"spsecret": "fake-old"})
-        for previous, offered in (("", "fake-old"), ("", ""), ("fake-old", "fake-other")):
-            with self.assertRaises(handlers.AuthError):
-                handlers.check_sp(ctx(previous), {"spsecret": offered})
-        self.config.write_text(self.config.read_text() + 'SP_SECRET_PREVIOUS="fake-old"\n')
-        self.assertEqual(load_config(self.config).sp_secret_previous, "fake-old")
-        self.assertNotIn("fake-old", repr(load_config(self.config)))
 
 
 if __name__ == "__main__":

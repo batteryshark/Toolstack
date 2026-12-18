@@ -24,7 +24,7 @@ class Defects(unittest.TestCase):
         for entries in ([entry, entry], [{**entry, "item": ""}]):
             with self.assertRaises(handlers.BadRegistration):
                 handlers.parse_cs_tuples(entries)
-        ctx = SimpleNamespace(config=SimpleNamespace(sp_secret="fake", sp_secret_previous=""),
+        ctx = SimpleNamespace(config=SimpleNamespace(sp_secret="fake"),
                               store=ToolRegistrationStore())
         with self.assertRaises(handlers.BadRegistration):
             handlers.handle_register(ctx, {"spsecret": "fake", "toolid": "tool",

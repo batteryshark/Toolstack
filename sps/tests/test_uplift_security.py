@@ -217,7 +217,7 @@ class Security(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             audit = AuditLogger(Path(temp) / "audit")
             ctx = SimpleNamespace(audit=audit, boot_id="fake",
-                                  config=SimpleNamespace(sp_secret="fake-master", sp_secret_previous=""),
+                                  config=SimpleNamespace(sp_secret="fake-master"),
                                   store=ToolRegistrationStore())
             with self.assertRaises(ValueError):
                 build_server(ctx)
