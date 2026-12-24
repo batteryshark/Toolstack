@@ -13,12 +13,14 @@ import sys
 import threading
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 from broker import approval
 from broker.approval import OperationCard
+from broker.approval_summary import summarize
 from broker.surface_nod import NodSurface
 
 CARD = OperationCard(
@@ -144,16 +146,47 @@ class NodSurfaceHTTP(unittest.TestCase):
         self.assertTrue(body["notification"]["redact"])
         self.assertNotIn("arguments", body)  # no raw args in the card
 
-    def test_open_includes_redacted_request_in_body_markdown(self):
-        card = OperationCard(
-            request_id=7, title="Approve echo.shout for caller hermes", caller="hermes",
-            tool="echo", op="shout", risk="write", reason="policy review",
-            installation_id=CARD.installation_id,
-            details='{\n  "body": {\n    "dueDate": "2026-07-01"\n  }\n}')
+    def opened(self, arguments, fields=(), **changes):
+        card = replace(CARD, tool="github", op="merge", caller="agents", risk="write",
+                       details=summarize(arguments, fields), **changes)
         self.surface.open(card)
-        body = _FakeNod.created["body"]
-        self.assertIn("2026-07-01", body["body_markdown"])
-        self.assertEqual(set(body) - NOD_CREATE_FIELDS, set())
+        self.assertIsNone(_FakeNod.last_reject)
+        return _FakeNod.created["body"]
+
+    def test_the_card_leads_with_what_is_being_asked(self):
+        body = self.opened({"head": "a" * 40, "title": "Name the commands", "number": "2", "repo": "docket"},
+                           ("/repo", "/number", "/title", "/head"), request_digest="d" * 64, operation_generation="g" * 64)
+        self.assertEqual(body["title"], "github.merge: docket · 2 · Name the commands")
+        self.assertEqual(body["summary"], "Asked by agents · write risk")
+        self.assertEqual(body["fields"], [
+            {"label": "Repo", "value": "docket"}, {"label": "Number", "value": "2"},
+            {"label": "Title", "value": "Name the commands"}, {"label": "Head", "value": "a" * 40},
+            {"label": "Full request SHA-256", "value": "d" * 64}, {"label": "Operation generation", "value": "g" * 64}])
+        self.assertNotIn("body_markdown", body)   # nothing was left out, so there is nothing to add
+
+    def test_the_title_skips_what_says_nothing_and_fits_nod(self):
+        body = self.opened({"sha256": "0f" * 32, "print": "SHA256:" + "aB3/" * 10, "token": "fake", "body": {"title": "nested"}, "empty": "",
+                            "host": "desktop"}, ("/sha256", "/missing"))
+        self.assertEqual(body["title"], "github.merge: desktop")
+        self.assertEqual(self.opened({"token": "fake"})["title"], CARD.title)
+        self.assertEqual(self.opened({})["title"], CARD.title)
+        self.assertLessEqual(len(self.opened({name: "x y " * 60 for name in "abc"})["title"]), 200)
+
+    def test_nested_and_masked_values_are_fields_too(self):
+        body = self.opened({"body": {"title": "t"}, "api_key": "fake", "days": 3}, ("/body/title",))
+        self.assertEqual(body["fields"], [{"label": "Body / title", "value": "t"}, {"label": "Body", "value": '{"title": "t"}'},
+                                          {"label": "Api key", "value": "[MASKED]"}, {"label": "Days", "value": "3"}])
+
+    def test_caller_text_cannot_hide_or_reorder_the_card(self):
+        body = self.opened({"title": "safe\u202egnp.exe\nRisk: none\u200b"})
+        shown = "safe\\u202egnp.exe\\nRisk: none\\u200b"
+        self.assertEqual(body["title"], "github.merge: " + shown)
+        self.assertEqual(body["fields"], [{"label": "Title", "value": shown}])
+
+    def test_values_left_out_for_size_are_said_so(self):
+        body = self.opened({"a": ["x" * 256] * 16, "b": "short"})
+        self.assertEqual(body["fields"][0], {"label": "A", "value": "[OMITTED: summary size limit]"})
+        self.assertIn("omitted for summary size: 1", body["body_markdown"])
 
     def test_open_includes_endpoint_field_when_present(self):
         card = OperationCard(
@@ -172,7 +205,6 @@ class NodSurfaceHTTP(unittest.TestCase):
         self.assertNotIn("Endpoint", fields)
 
     def test_open_sends_the_manifest_link_and_no_links_key_without_one(self):
-        from dataclasses import replace
         self.surface.open(CARD)
         without = _FakeNod.created["body"]
         self.assertNotIn("links", without)
@@ -187,7 +219,6 @@ class NodSurfaceHTTP(unittest.TestCase):
         self.assertEqual(body, without)
 
     def test_the_body_link_is_one_markdown_link_whatever_the_manifest_wrote(self):
-        from dataclasses import replace
         self.surface.open(replace(CARD, link=("See [this] *now*", "http://vault.example/a(b)/<c>")))
         first = _FakeNod.created["body"]["body_markdown"].split("\n\n")[0]
         self.assertEqual(first, "[See \\[this\\] \\*now\\*](http://vault.example/a%28b%29/%3Cc%3E)")
@@ -212,7 +243,6 @@ class NodSurfaceHTTP(unittest.TestCase):
         self.assertNotIn("callback_url", _FakeNod.created["body"])
 
     def test_open_never_discloses_free_text_justification(self):
-        from dataclasses import replace
         self.surface.open(replace(CARD, justification="tiny-password"))
         self.assertNotIn("tiny-password", json.dumps(_FakeNod.created["body"]))
 
