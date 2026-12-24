@@ -60,6 +60,7 @@ import urllib.request
 
 from . import approval
 from .approval import OperationCard, SurfaceState
+from .approval_summary import REASON_OMITTED
 from .bounds import DeadlineHTTPHandler, DeadlineHTTPSHandler, operation_bounds, read_response
 
 
@@ -85,6 +86,37 @@ def _markdown_link(label, url):
     for mark, code in (("(", "%28"), (")", "%29"), ("<", "%3C"), (">", "%3E")):
         url = url.replace(mark, code)
     return f"[{label}]({url})"
+
+
+def _plain(value):
+    """An argument's value as one line of text. The caller wrote it, so anything invisible, a line break or
+    a mark that reverses the text around it, is spelled out instead of obeyed."""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
+
+
+def _headline(card, entries):
+    """What is being asked, in one line: the operation, then its first few short values. Hashes and
+    anything masked or left out say nothing at a glance, so they stay in the fields."""
+    values = []
+    for entry in entries:
+        text = _plain(entry["value"]).strip()
+        if isinstance(entry["value"], (dict, list)) or not text or text.startswith(("[MASKED", "[OMITTED")) \
+                or re.fullmatch(r"(?:[A-Za-z0-9]+:)?[A-Za-z0-9+/=]{32,}", text):
+            continue
+        values.append(text if len(text) <= 100 else text[:99] + "…")
+        if len(values) == 3:
+            break
+    if not values:
+        return card.title
+    line = f"{card.tool}.{card.op}: {' · '.join(values)}"
+    return line if len(line) <= 200 else line[:199] + "…"   # Nod's limit
+
+
+def _label(pointer):
+    name = " / ".join(part.replace("~1", "/").replace("~0", "~") for part in pointer[1:].split("/"))
+    name = _plain(name.replace("_", " "))
+    return name[:1].upper() + name[1:] or "(unnamed)"
 
 
 def _matching_ids(value, ref):
@@ -157,17 +189,15 @@ class NodSurface:
         namespace = str(uuid.UUID(card.installation_id)) if card.installation_id else None
         if namespace is None:
             raise ValueError("persistent installation identity required")
+        details = json.loads(card.details) if card.details else {"selected_fields": [], "omissions": []}
         payload = {
             "channel_id": self._channel,
-            "title": card.title,
-            "summary": f"{card.tool}.{card.op} · risk {card.risk}",
-            "fields": [
-                {"label": "Caller", "value": card.caller},
-                {"label": "Tool", "value": card.tool},
-                {"label": "Operation", "value": card.op},
-                {"label": "Risk", "value": card.risk},
-                {"label": "Policy", "value": card.reason},
-            ] + ([{"label": "Endpoint", "value": card.endpoint}] if card.endpoint else []),
+            "title": _headline(card, details["selected_fields"]),
+            "summary": f"Asked by {card.caller} · {card.risk} risk",
+            # What the approver decides on first, then what ties the card to the exact request.
+            "fields": [{"label": _label(entry["field"]), "value": _plain(entry["value"])}
+                       for entry in details["selected_fields"]]
+                      + ([{"label": "Endpoint", "value": card.endpoint}] if card.endpoint else []),
             "options": [
                 {"id": "approve", "label": "Approve", "kind": "approve"},
                 {"id": "reject", "label": "Reject", "kind": "reject_with_text",
@@ -180,14 +210,12 @@ class NodSurface:
         if card.link:
             # First on the card, where the approver reads before deciding.
             md.append(_markdown_link(*card.link))
-        # Free-text reason is never a trusted summary, even if pattern-redacted.
-        # Structural presentation is produced by the broker's allowlist path.
         if card.request_digest:
             payload["fields"].append({"label": "Full request SHA-256", "value": card.request_digest})
         if card.operation_generation:
             payload["fields"].append({"label": "Operation generation", "value": card.operation_generation})
-        if card.details:
-            md.append(f"**Allowlisted summary (not the complete request):**\n```json\n{card.details}\n```")
+        # The caller's free-text reason is never shown, on any card, so that one goes without saying.
+        md += [note for note in details["omissions"] if note != REASON_OMITTED]
         if md:
             payload["body_markdown"] = "\n\n".join(md)
         if card.link:

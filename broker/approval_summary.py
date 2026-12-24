@@ -12,6 +12,9 @@ from itertools import islice
 from urllib.parse import urlsplit
 
 
+REASON_OMITTED = "Agent justification is omitted."
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
 
@@ -109,7 +112,7 @@ def _mask(value, depth=0):
 def summarize(arguments, fields):
     entries = []
     size_omitted = 0
-    omissions = ["Agent justification is omitted."]
+    omissions = [REASON_OMITTED]
     # Configured pointers first (they may pick out nested values), then every other
     # top-level argument: nothing that will be forwarded is left off the card.
     top = ["/" + name.replace("~", "~0").replace("/", "~1") for name in arguments]

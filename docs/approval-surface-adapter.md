@@ -11,8 +11,11 @@ policy/deadline/claim; Nod is trusted, not independently verified against compro
 `/api/v1/requests/{request_id}/decision`. Dedupe uses persistent
 `toolstack:{installation_uuid}:{request_id}`, not a database integer alone.
 
-Cards show trusted operation metadata/destination, a bounded summary of every
-top-level argument with visible omissions, Full request SHA-256 and Operation generation.
+A card's title is the operation and its first few short values, such as
+`github.merge: docket · 2 · Name the commands`. approval_fields decides which come first.
+Below it: caller and risk, then a bounded summary with one field for every top-level argument,
+the trusted destination, Full request SHA-256 and Operation generation. Omissions are visible.
+Line breaks and invisible or direction-changing characters in a value are shown as escapes.
 Reason stays private. approval_fields adds nested values. Shown arguments
 are not universally secret-free input. Push redaction is
 requested, not a content classifier. See security contracts for pointer authoring.
