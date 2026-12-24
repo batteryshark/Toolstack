@@ -15,6 +15,7 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='toolstack-e2e-', dir=TEMP) as directory:
         env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': directory,
                'TMPDIR': directory, 'PYTHONPATH': str(ROOT),
+               'TOOLSTACK_E2E_NOD_SERVER': os.environ['TOOLSTACK_E2E_NOD_SERVER'],
                'TOOLSTACK_E2E_ROOT': directory, 'TOOLSTACK_E2E_TEMP': str(TEMP),
                'PYTHONUNBUFFERED': '1',
                'PYTHONNOUSERSITE': '1',

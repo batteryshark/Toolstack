@@ -1,22 +1,19 @@
 """Real local vertical slice. Not a host-isolation or deployment acceptance test.
 
-Only published Nod is downloaded; every runtime request is literal loopback.
+Runs the Nod 2 server binary named by TOOLSTACK_E2E_NOD_SERVER; every request is literal loopback.
 All children inherit a constructed environment, never the invoking shell's.
 """
 from __future__ import annotations
 
-import base64
 from dataclasses import asdict
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import signal
 import socket
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import urllib.error
@@ -24,8 +21,6 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
-URL = 'https://github.com/batteryshark/nod/releases/download/v1.0.1/nod-server-v1.0.1-aarch64-apple-darwin.tar.gz'
-DIGEST = '43cf90c0043759f3ace7beb13c76878ada19efed9f9dbced536cf674556d4bf0'
 APPROVED = Path(os.environ.get('TOOLSTACK_E2E_TEMP', tempfile.gettempdir())).resolve()
 
 
@@ -94,8 +89,7 @@ def fixture_tool():
 
 def main():
     import cryptography
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
+    from broker.tests.nod_device import Device
     from broker.identity import hash_token
     from broker.store import Store
     from sps.cli import maybe_generate_tls_material
@@ -110,6 +104,7 @@ def main():
     temp = Path(os.environ['TOOLSTACK_E2E_ROOT']).resolve()
     assert temp.is_relative_to(APPROVED) and temp != APPROVED
     assert cryptography.__version__ == '50.0.2'
+    nod_server = Path(os.environ['TOOLSTACK_E2E_NOD_SERVER']).resolve(strict=True)
     os.umask(0o077)
     base_env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(temp),
                 'TMPDIR': str(temp), 'PYTHONPATH': str(ROOT), 'PYTHONUNBUFFERED': '1',
@@ -122,8 +117,7 @@ def main():
     os.environ.clear()
     os.environ.update(base_env)
     processes = []
-    evidence = {'nod_release': 'v1.0.1', 'archive_sha256': DIGEST,
-                'python': sys.version.split()[0], 'cryptography': cryptography.__version__,
+    evidence = {'python': sys.version.split()[0], 'cryptography': cryptography.__version__,
                 'checks': [], 'processes': []}
     runner = ProcessRunner()
     running = None
@@ -174,24 +168,7 @@ def main():
 
     signal.signal(signal.SIGTERM, interrupted)
     try:
-        # HTTPS public artifact only; do not consult installed Nod or existing data.
-        archive = temp / 'nod.tar.gz'
-        with urllib.request.urlopen(URL, timeout=45) as response:
-            blob = response.read(64 * 1024 * 1024 + 1)
-        assert len(blob) <= 64 * 1024 * 1024
-        assert hashlib.sha256(blob).hexdigest() == DIGEST
-        archive.write_bytes(blob)
-        with tarfile.open(archive) as tar:
-            members = tar.getmembers()
-            for member in members:
-                path = PurePosixPath(member.name)
-                assert not path.is_absolute() and '..' not in path.parts
-                assert member.isfile() or member.isdir(), 'links/special archive members refused'
-                assert member.size <= 64 * 1024 * 1024, 'oversize archive member'
-            assert sum(m.size for m in members) <= 128 * 1024 * 1024
-            tar.extractall(temp / 'release', filter='data')
-        binary, = list((temp / 'release').rglob('nod-server'))
-        binary.chmod(0o700)
+        binary = nod_server
         evidence['nod_binary_sha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
         np, sp, tp, bp = (free_port() for _ in range(4))
         nod_url = f'http://127.0.0.1:{np}'
@@ -200,24 +177,32 @@ def main():
         admin_token = 'FAKE-nod-admin-' + uuid.uuid4().hex
         nod = start('nod', [str(binary)], {'NOD_BIND': f'127.0.0.1:{np}',
                     'NOD_ADMIN_TOKEN': admin_token, 'NOD_DATABASE_URL': f'sqlite://{temp}/nod.sqlite',
-                    'NOD_DATA_DIR': str(temp / 'nod-data'), 'NOD_CALLBACK_ALLOWED_ORIGINS': ''})
+                    'NOD_DATA_DIR': str(temp / 'nod-data')})
         ready(lambda: api(nod_url, '/health'), [nod])
-        api(nod_url, '/api/v1/admin/users', admin_token, {'id': 'fake-user', 'name': 'Fake local user'})
         api(nod_url, '/api/v1/admin/channels', admin_token, {'id': 'slice', 'name': 'Fake slice'})
-        code = api(nod_url, '/api/v1/admin/users/fake-user/enrollment-codes', admin_token,
+        code = api(nod_url, '/api/v1/admin/users/owner/enrollment-codes', admin_token,
                    {'expires_in_seconds': 600})['code']
         issuer = api(nod_url, '/api/v1/admin/issuer-tokens', admin_token,
-                     {'name': 'fake-issuer', 'scopes': ['requests:write', 'requests:read']})['token']
-        key = ec.generate_private_key(ec.SECP256R1())
-        b64 = lambda value: base64.urlsafe_b64encode(value).decode().rstrip('=')
-        public = b64(key.public_key().public_bytes(serialization.Encoding.X962,
-                                                  serialization.PublicFormat.UncompressedPoint))
+                     {'name': 'fake-issuer', 'channel_id': 'slice'})['token']
+        phone = Device(key=str(uuid.uuid4()))
         enrolled = api(nod_url, '/api/v1/enroll', body={'code': code, 'device_name': 'FAKE software device',
-                       'platform': 'linux', 'signing_key': {'key_id': 'fake-key',
-                       'algorithm': 'p256_ecdsa_sha256', 'public_key': public}})
-        device_token, device_id = enrolled['token'], enrolled['device_id']
-        api(nod_url, '/api/v1/devices/me/subscriptions/slice', device_token,
-            {'subscribed': True}, 'PUT')
+                       'platform': 'ios', 'signing_key': {'key_id': phone.key,
+                       'algorithm': 'p256_mldsa65_v1', 'public_key': phone.public_key}})
+        device_token, phone.device = enrolled['token'], enrolled['device_id']
+
+        def answer(card, option, text=None):
+            signature = phone.signature(card['card'], option, option, text)
+            return api(nod_url, f"/api/v1/requests/{card['id']}/options/{option}", device_token,
+                       {'text': text, 'signature': {k: v for k, v in signature.items()
+                                                    if k not in ('public_key', 'verified')}})
+
+        def asked():
+            if not (cards := waiting()):
+                raise ValueError('no card yet')
+            return cards
+
+        def waiting():
+            return [r for r in api(nod_url, '/api/v1/requests', device_token)['requests'] if r['status'] == 'pending']
 
         cert, keyfile, ca = (str(temp / name) for name in ('sps.crt', 'sps.key', 'ca.crt'))
         maybe_generate_tls_material(cert, keyfile, ca, '/CN=localhost')
@@ -351,6 +336,13 @@ field = "PROOF"
         private = 'FAKE-private-' + uuid.uuid4().hex
         reason = 'FAKE-reason-' + uuid.uuid4().hex
         arguments = json.dumps({'destination': 'safe-fixture-destination', 'credential': private, 'unselected': 'omitted-fixture'})
+        early = cli('call', 'slice.check', arguments, success=False)
+        check('no card while no device is trusted', early['detail'] == 'NoTrustedDevice' and not waiting())
+        trusting = start('trust-device', [sys.executable, '-m', 'admin', 'trust-device', 'phone'], admin_env)
+        card, = ready(asked, [trusting])
+        check('the terminal shows the code on the card', card['summary'][-5:-1] in (temp / 'trust-device.log').read_text())
+        answer(card, 'approve')
+        check('the operator command trusts the device that approved', trusting.wait(timeout=10) == 0)
         call = ('call', 'slice.check', arguments, '--reason', reason, '--idempotency-key', 'fixture-review-1')
         pending = cli(*call)
         check('review remains pending', pending['status'] == 'pending_approval')
@@ -368,29 +360,16 @@ field = "PROOF"
             exc.close()
         else:
             raise AssertionError('conflicting payload accepted')
-        listed = api(nod_url, '/api/v1/requests', device_token)['requests']
-        nod_request, = listed
+        nod_request, = waiting()
         card = json.dumps(nod_request)
         check('card omits private credential and reason', private not in card and reason not in card)
         check('card shows every argument and masks the credential', 'safe-fixture-destination' in card and 'omitted-fixture' in card and '[MASKED]' in card)
         check('no preapproval tool effect', not (temp / 'effects').exists())
         ref = nod_request['id']
-        check('published Nod issued exact approval option pairs',
+        check('real Nod issued exact approval option pairs',
               {(o['id'], o['kind']) for o in nod_request['options']} == {('approve', 'approve'), ('reject', 'reject')})
-        digest = nod_request.get('signing', {}).get('request_digest') or nod_request['request_digest']
-        nonce = str(uuid.uuid4())
-        signed_at = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-        text = 'FAKE local software approval'
-        payload = '\n'.join(['nod-decision-v1', f'request_id:{ref}', f'request_digest:{digest}',
-                   'option_id:approve', 'option_kind:approve', 'user_id:fake-user',
-                   f'device_id:{device_id}', 'key_id:fake-key', f'nonce:{nonce}',
-                   f'signed_at:{signed_at}', f'text_sha256:{hashlib.sha256(text.encode()).hexdigest()}', ''])
-        signature = b64(key.sign(payload.encode(), ec.ECDSA(hashes.SHA256())))
-        resolved = api(nod_url, f'/api/v1/requests/{ref}/options/approve', device_token,
-                       {'text': text, 'signature': {'key_id': 'fake-key',
-                        'algorithm': 'p256_ecdsa_sha256', 'nonce': nonce, 'signed_at': signed_at,
-                        'request_digest': digest, 'signature': signature}})
-        check('real Nod verified software P256 decision',
+        resolved = answer(nod_request, 'approve', 'FAKE local software approval')
+        check('real Nod verified the software device',
               resolved['request']['decision']['signature']['verified'] is True)
         result = cli('wait', str(request_id), '--timeout', '3')
         check('agent poll executes real secret-dependent tool',
@@ -398,7 +377,7 @@ field = "PROOF"
         retry = cli(*call)
         check('matching postapproval retry reuses result', retry['request_id'] == request_id and retry['result'] == result['result'] and retry['reused'])
         check('retry causes exactly one effect', (temp / 'effects').read_text() == 'effect\n')
-        check('retry creates no extra Nod card', len(api(nod_url, '/api/v1/requests', device_token)['requests']) == 1)
+        check('retry creates no extra Nod card', len(api(nod_url, '/api/v1/requests', device_token)['requests']) == 2)
 
         # Stop through the owning HTTP service before restarting that service.
         broker_stop()

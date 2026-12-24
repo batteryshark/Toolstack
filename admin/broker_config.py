@@ -107,7 +107,9 @@ class BrokerRunConfig:
         if not (self.nod_url and self.nod_token):
             return None
         from broker.surface_nod import NodSurface
-        return NodSurface(self.nod_url, self.nod_token, channel=self.nod_channel or "default")
+        from broker.nod_signature import devices_file
+        return NodSurface(self.nod_url, self.nod_token, channel=self.nod_channel or "default",
+                          devices=devices_file(self.db_path))
 
     def masked(self) -> dict:
         """A dict safe to render in the browser: the nod token is never echoed,

@@ -209,7 +209,7 @@ def _open_approval(ctx, request_id, caller_name, tool, op, tool_op, arguments, c
                                  arguments_json=None)
         ctx.audit.record("approval", "open_failed", UNAVAILABLE, correlation_id,
                          request_id=request_id, details={"tool": tool, "op": op, "error": type(exc).__name__})
-        return Outcome(UNAVAILABLE, request_id=request_id, error="approval_unavailable")
+        return Outcome(UNAVAILABLE, request_id=request_id, error="approval_unavailable", detail=_error_detail(exc))
 
     ctx.store.create_approval(request_id, ref, time.time() + ctx.approval_ttl, request_digest=digest)
     ctx.store.update_request(request_id, status="pending_approval")
@@ -355,7 +355,7 @@ def resolve_request(ctx, request_id, now=None, caller=None) -> Outcome:
         _expire_approval(ctx, current_approval["id"], request_id, current_approval["surface_ref"],
                          req["tool"], req["op"], correlation_id, now=after_poll)
         return _outcome_from_request(ctx.store.request(request_id), ctx.store.approval_for_request(request_id))
-    if state.outcome in (approval.APPROVED, approval.REJECTED):
+    if state.outcome in (approval.APPROVED, approval.REJECTED, approval.UNVERIFIED):
         # the messenger reported a human decision, recorded distinctly from the
         # broker's own approved/rejected (which the broker owns and could override).
         ctx.audit.record("approval", "surface_decision_received", "ok", correlation_id,
@@ -378,8 +378,8 @@ def resolve_request(ctx, request_id, now=None, caller=None) -> Outcome:
         return replace(out, approver=state.approver, note=state.note,
                        decided_at=state.decided_at)
 
-    if state.outcome == approval.REJECTED:
-        changed = ctx.store.finish_pending(request_id, "denied", "rejected", error="approval_rejected",
+    if state.outcome in (approval.REJECTED, approval.UNVERIFIED):
+        changed = ctx.store.finish_pending(request_id, "denied", "rejected", error=f"approval_{state.outcome}",
                                            state=state, now=max(now, time.time()))
         if not changed:
             return _outcome_from_request(ctx.store.request(request_id), ctx.store.approval_for_request(request_id))

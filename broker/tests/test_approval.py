@@ -54,6 +54,16 @@ class ApprovalFlow(BrokerTestCase):
         self.assertEqual(ctx.runtime.calls, [])
         self.assertEqual(ctx.store.request(out.request_id)["status"], "denied")
 
+    def test_an_unverified_approval_refuses_the_request(self):
+        surface = FakeSurface(approval.PENDING)
+        ctx, caller = self._setup(surface)
+        out = lifecycle.submit(ctx, caller, "echo", "shout", {}, CID)
+        surface.set(approval.UNVERIFIED)
+        for _ in range(2):   # and a later poll finds it refused
+            resolved = lifecycle.resolve_request(ctx, out.request_id)
+            self.assertEqual((resolved.status, resolved.error), (lifecycle.DENIED, "approval_unverified"))
+        self.assertEqual(ctx.runtime.calls, [])
+
     def test_timeout_fails_closed_even_if_surface_says_approved(self):
         surface = FakeSurface(approval.APPROVED, approver="owner")  # surface approves...
         ctx, caller = self._setup(surface)

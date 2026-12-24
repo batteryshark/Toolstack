@@ -99,8 +99,9 @@ Nod must return resolved
 status, exact issued option ID/kind pairs `(approve, approve)` or
 `(reject, reject)`, and matching returned request identifiers. Dedupe keys
 use persistent `toolstack:{installation_uuid}:{request_id}` namespace. Poll-only,
-broker deadline authoritative. Nod is trusted: no independent compromised-service
-signature-verification guarantee. Stale visible cards do not restore local authority.
+broker deadline authoritative. The Nod server is not trusted: an approval counts only
+with a trusted device's signature over the card the broker asked for
+([details](approval-surface-adapter.md#trusted-devices)). Stale visible cards do not restore local authority.
 
 ## Caller-scoped receipts and uncertain execution
 
