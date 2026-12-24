@@ -35,7 +35,7 @@ re-checking it against nod's `nod-proto` crate; the request body is strict.
                       actor_device_id?, signature?, resolved_at}.
       option_kind ∈ {approve, approve_with_text, reject, reject_with_text,
                        dismiss, open, custom} (snake_case). Only the exact issued
-       pairs (approve, approve), (reject, reject_with_text), in resolved state,
+       pairs (approve, approve), (reject, reject), in resolved state,
        become APPROVED/REJECTED. Every returned request identifier must match.
   cancel              -> only the creating issuer token may cancel its request
       (else 403); best effort, since the broker has already recorded the outcome.
@@ -200,7 +200,7 @@ class NodSurface:
                       + ([{"label": "Endpoint", "value": card.endpoint}] if card.endpoint else []),
             "options": [
                 {"id": "approve", "label": "Approve", "kind": "approve"},
-                {"id": "reject", "label": "Reject", "kind": "reject_with_text",
+                {"id": "reject", "label": "Reject", "kind": "reject",
                  "destructive": True},
             ],
             "dedupe_key": f"toolstack:{namespace}:{card.request_id}",
@@ -264,6 +264,6 @@ def _to_state(data: dict) -> SurfaceState:
     decided_at = decision.get("resolved_at")  # nod's decision time (ISO 8601) -> decided_at
     if pair == ("approve", "approve"):
         return SurfaceState(approval.APPROVED, approver, note, decided_at)
-    if pair == ("reject", "reject_with_text"):
+    if pair == ("reject", "reject"):
         return SurfaceState(approval.REJECTED, approver, note, decided_at)
     return SurfaceState(approval.PENDING)  # dismiss / other -> not an approval

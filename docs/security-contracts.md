@@ -97,7 +97,7 @@ no-proxy opener and validates its HTTP(S) base URL, refusing missing hosts,
 credentials, whitespace/control characters, query, fragment and backslash forms.
 Nod must return resolved
 status, exact issued option ID/kind pairs `(approve, approve)` or
-`(reject, reject_with_text)`, and matching returned request identifiers. Dedupe keys
+`(reject, reject)`, and matching returned request identifiers. Dedupe keys
 use persistent `toolstack:{installation_uuid}:{request_id}` namespace. Poll-only,
 broker deadline authoritative. Nod is trusted: no independent compromised-service
 signature-verification guarantee. Stale visible cards do not restore local authority.

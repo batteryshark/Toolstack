@@ -233,6 +233,8 @@ class NodSurfaceHTTP(unittest.TestCase):
         self.assertEqual(set(body) - NOD_CREATE_FIELDS, set())
         for opt in body["options"]:
             self.assertIn(opt["kind"], NOD_OPTION_KINDS)
+        # Nod puts a plain approve and reject side by side; any other kind goes in a list further down.
+        self.assertEqual([opt["kind"] for opt in body["options"]], ["approve", "reject"])
 
     def test_open_never_sends_callback_url(self):
         # Resolution is poll-only by design: nod posts callbacks unauthenticated,
@@ -262,7 +264,7 @@ class NodSurfaceHTTP(unittest.TestCase):
                                         ("resolved", "other", "approve"),
                                         ("resolved", "approve", "approve_extra"),
                                         ("resolved", "approve", "APPROVE"),
-                                        ("resolved", "reject", "reject")):
+                                        ("resolved", "reject", "reject_with_text")):
             with self.subTest(status=status, option_id=option_id, kind=kind):
                 body = _resolved_view("approve")
                 body["status"] = status
@@ -304,10 +306,9 @@ class NodSurfaceHTTP(unittest.TestCase):
         self.assertEqual(state.outcome, approval.PENDING)  # kind was never issued
 
     def test_poll_rejected(self):
-        _FakeNod.decision = _resolved_view("reject_with_text", text="nope")
+        _FakeNod.decision = _resolved_view("reject")
         state = self.surface.poll("nod-123")
         self.assertEqual(state.outcome, approval.REJECTED)
-        self.assertEqual(state.note, "nope")
 
     def test_poll_dismiss_is_not_an_approval(self):
         _FakeNod.decision = _resolved_view("dismiss")
