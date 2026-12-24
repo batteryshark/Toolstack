@@ -1,4 +1,4 @@
-# Local real-release vertical slice
+# Local vertical slice with a real Nod
 
 Run from this checkout with a uv-managed Python 3.11.17 already installed
 (the variables are expanded by your shell before `env -i` clears the environment):
@@ -7,6 +7,7 @@ Run from this checkout with a uv-managed Python 3.11.17 already installed
 env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin \
  HOME="${TMPDIR:-/tmp}" \
  TMPDIR="${TMPDIR:-/tmp}" \
+ TOOLSTACK_E2E_NOD_SERVER=/path/to/nod-server \
  UV_CACHE_DIR="$HOME/.cache/uv" UV_PYTHON_DOWNLOADS=never \
  "$(command -v uv)" run --offline --no-project \
  --python "$HOME/.local/share/uv/python/cpython-3.11.17-macos-aarch64-none/bin/python3.11" \
@@ -14,18 +15,17 @@ env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin \
  --with PyYAML==6.0.3 --with httpx==0.28.1 python scripts/check-vertical-slice.py
 ```
 
-This is intentionally opt-in (not unittest discovery): it downloads the public
-Nod v1.0.1 Apple Silicon macOS release, verifies the pinned archive SHA-256 and
-rejects links, special members, absolute/traversal archive paths before extraction.
-It never invokes an installed Nod. It requires network access only for that
-published artifact; runtime calls use dynamic literal loopback ports.
+This is intentionally opt-in (not unittest discovery). It needs a Nod 2 server built from
+its repository (`cargo build -p nod-server`), named by `TOOLSTACK_E2E_NOD_SERVER`, which
+must be passed through `env -i`. It passes on Linux too. Runtime calls use dynamic literal
+loopback ports.
 
 The launcher creates one private temporary directory under the system temporary
 directory and constructs a fresh child environment. The fixture clears its
 own environment too. Certificates, fake SPS config/passphrase, encrypted vault,
 fake tokens, private runner state, channels.json, logs and Nod data stay there.
-No APNs configuration or push tokens are supplied. The enrolled software P-256
-device is synthetic; Nod itself is not faked. The tool is a test-owned HTTP
+No APNs configuration or push tokens are supplied. The enrolled software
+device is synthetic, trusted through the real `admin trust-device` command; Nod itself is not faked. The tool is a test-owned HTTP
 fixture using the real SecretClient with certificate verification enabled.
 
 The result prints nonsecret process IDs/start identities, ports, digests and

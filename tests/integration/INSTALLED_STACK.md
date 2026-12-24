@@ -42,7 +42,7 @@ PYTHONPATH. No httpx dependency. Harness HTTP disables proxies and redirects.
   directories, policy, live tool, token and completed receipt; denied action and
   matching retry prove no replay.
 
-The fixture is **fake Nod**, not real signature verification, a real Nod release
+The fixture is **fake Nod** with a software signing device, not a real Nod release
 test, human approval evidence, or a sandbox/security isolation proof. SPS restart
 is deliberately omitted; required recovery is admin/broker persisted state.
 Linux installer and systemd remain **UNTESTED**. No GUI, VM, host services,

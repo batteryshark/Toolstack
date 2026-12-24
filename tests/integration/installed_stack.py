@@ -156,10 +156,18 @@ def ready(fn, seconds=12):
     raise BoundaryError('readiness deadline')
 
 
-def decision(ref, approved):
+def software_device():
+    """The signing stand-in the broker's own tests use, loaded by path: tests aren't in the wheel."""
+    path = Path(__file__).resolve().parents[2] / 'broker/tests/nod_device.py'
+    spec = importlib.util.spec_from_file_location('nod_device', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def decision(ref, approved, answer=None):
     return {'request_id': ref, 'status': 'resolved' if approved else 'pending',
-            'decision': {'option_id': 'approve', 'option_kind': 'approve',
-                         'actor_user_id': 'explicit-fake-fixture'} if approved else None}
+            'decision': answer if approved else None}
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
@@ -218,19 +226,21 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 if key not in server.cards:
                     if len(server.cards) >= 4:
                         raise BoundaryError('card bound')
-                    server.cards[key] = (uuid.uuid4().hex, payload)
+                    ref = uuid.uuid4().hex
+                    server.cards[key] = (ref, payload, software_device().card_text(ref, payload))
                     private_json(server.root / ('card-' + str(len(server.cards)) + '.json'), payload)
                     if len(server.cards) == 1:
                         private_json(server.root / 'nod-reference.json', {'request_id': server.cards[key][0]})
-                return self.respond(200, {'request_id': server.cards[key][0]})
-            for ref, _ in server.cards.values():
+                ref, _, card = server.cards[key]
+                return self.respond(200, {'request_id': ref, 'request': {'id': ref, 'card': card}})
+            for ref, _, card in server.cards.values():
                 if not post and self.path == '/api/v1/requests/' + ref + '/decision':
                     control = server.root / 'approve.json'
                     approved = False
                     if control.exists():
                         value = json.loads(control.read_text())
                         approved = hmac.compare_digest(value.get('credential', ''), server.control) and value.get('request_id') == ref
-                    return self.respond(200, decision(ref, approved))
+                    return self.respond(200, decision(ref, approved, server.device.answer(card, 'approve')))
             self.respond(404, {})
         except (ValueError, KeyError, OSError, BoundaryError):
             self.respond(400, {})
@@ -248,7 +258,8 @@ def fixture(kind):
         config = json.loads((root / 'fixture.json').read_text())
         server.credential, server.control = config['issuer'], config['control']
         server.cards = {}
-        private_json(root / 'nod-ready.json', {'port': server.server_port})
+        server.device = software_device().Device()
+        private_json(root / 'nod-ready.json', {'port': server.server_port, 'device': server.device.trusted()})
     else:
         from sps.tool_sdk import SecretClient
         server.sdk = SecretClient.from_env('slice')
@@ -337,6 +348,7 @@ def acceptance(root, origins, wheel):
     from sps.client import SPSClient
     from broker.store import Store
     from broker.identity import hash_token
+    from broker.nod_signature import devices_file, save_devices
     from admin import auth, settings, broker_config
 
     evidence = {'outcome': 'FAIL', 'phase': 'setup', 'wheel_sha256_parent_attestation': wheel,
@@ -444,7 +456,8 @@ def acceptance(root, origins, wheel):
         private_json(root / 'fixture.json', {'issuer': issuer, 'control': control})
         helper = str(Path(__file__).resolve())
         start('fake-nod', [sys.executable, '-I', helper, '--fake-nod'])
-        nod_port = ready(lambda: json.loads((root / 'nod-ready.json').read_text())['port'])
+        nod_ready = ready(lambda: json.loads((root / 'nod-ready.json').read_text()))
+        nod_port = nod_ready['port']
         evidence['ports']['nod'] = nod_port
         nod_url = f'http://127.0.0.1:{nod_port}'
         sp, tp, bp, ap = (port(name) for name in ('sps', 'tool', 'broker', 'admin'))
@@ -496,6 +509,7 @@ def acceptance(root, origins, wheel):
         policy = {'tools': {'slice': {'check': 'review', 'blocked': 'deny'}}}
         store.set_policy(caller, policy)
         store.close()
+        save_devices(devices_file(db), [nod_ready['device']])
         (root / 'tools').mkdir()
         password = 'FAKE-' + uuid.uuid4().hex
         settings.write_password_hash(auth.hash_password(password))

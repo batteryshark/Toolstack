@@ -6,11 +6,12 @@
 
 It maps an OperationCard to nod's CreateDecisionRequest (allowlisted structural
 summary, not a secret-free guarantee) and nod's decision back to SurfaceState. The
-broker owns approval truth: `poll` is authoritative; nod is the messenger.
+broker owns approval truth: `poll` is authoritative; nod is the messenger, and it is
+not trusted. The card it stores must say what we asked, and only an approval signed by
+a device the operator trusts counts (nod_signature.py).
 
-Contract pinned against nod v1.0.1 (github.com/batteryshark/nod @ 01d535d),
-verified endpoint-by-endpoint against that source and live-probed against a
-running instance. Do not change a request field or response key below without
+Contract pinned against nod 2.0 (github.com/batteryshark/nod), the first version whose
+cards come as one signed text. Do not change a request field or response key below without
 re-checking it against nod's `nod-proto` crate; the request body is strict.
 
   open  request body  -> nod CreateDecisionRequest (`#[serde(deny_unknown_fields)]`,
@@ -24,9 +25,11 @@ re-checking it against nod's `nod-proto` crate; the request body is strict.
       send nod's `callback_url`: resolution is poll-only by design (`poll` is
       authoritative), and nod posts callbacks unauthenticated, so a broker receiver
       would let anyone forge an approval. See docs/approval-surface-adapter.md.
-  open  response      -> {request_id: str, deduped: bool, request: {...}}.
-      We read request_id; `deduped` is available if a caller wants to detect a
-      dedupe hit. nod ignores unknown *response* fields, so it is forward-compatible.
+  open  response      -> {request_id: str, deduped: bool, request: {card: str, ...}}.
+      We read request_id and `card`, the text devices show and sign. Its digest is kept
+      in the reference we hand back, so a later answer is checked against that text;
+      `deduped` is available if a caller wants to detect a dedupe hit. Unknown *response*
+      fields are ignored, so it is forward-compatible.
   poll  response      -> RequestDecisionView:
       {request_id, status, decision|null, decisions[], decision_resolution,
        recipients[], pending_recipients[], request_digest, timed_out?}.
@@ -37,6 +40,9 @@ re-checking it against nod's `nod-proto` crate; the request body is strict.
                        dismiss, open, custom} (snake_case). Only the exact issued
        pairs (approve, approve), (reject, reject), in resolved state,
        become APPROVED/REJECTED. Every returned request identifier must match.
+       An approval without a trusted device's signature is UNVERIFIED, which refuses the
+       request. An unsigned rejection still refuses, but its note is dropped: anyone could
+       have written it.
   cancel              -> only the creating issuer token may cancel its request
       (else 403); best effort, since the broker has already recorded the outcome.
 
@@ -50,18 +56,36 @@ re-checking it against nod's `nod-proto` crate; the request body is strict.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import re
+import time
 import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import approval
+from . import approval, nod_signature
 from .approval import OperationCard, SurfaceState
 from .approval_summary import REASON_OMITTED
 from .bounds import DeadlineHTTPHandler, DeadlineHTTPSHandler, operation_bounds, read_response
+from .store import default_db_path
+
+log = logging.getLogger(__name__)
+
+_OPTIONS = [
+    {"id": "approve", "label": "Approve", "kind": "approve"},
+    {"id": "reject", "label": "Reject", "kind": "reject", "destructive": True},
+]
+
+
+class NoTrustedDevice(RuntimeError):
+    """Nobody's approval would count, so no card is sent."""
+
+
+class CardChanged(ValueError):
+    """The card Nod stored doesn't say what we asked."""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -119,6 +143,24 @@ def _label(pointer):
     return name[:1].upper() + name[1:] or "(unnamed)"
 
 
+def _says(card, sent, own=frozenset()):
+    """Whether Nod's card holds exactly what we sent. Whatever else is in it must be empty, or be a name in
+    `own` (Nod's bookkeeping): an added picture or description would be on the approver's screen too."""
+    if isinstance(sent, dict):
+        return (isinstance(card, dict) and all(_says(card.get(name), value) for name, value in sent.items())
+                and all(not value or name in sent or name in own or (name, value) == ("style", "default")
+                        for name, value in card.items()))
+    if isinstance(sent, list):
+        return isinstance(card, list) and len(card) == len(sent) and all(map(_says, card, sent))
+    return type(card) is type(sent) and card == sent
+
+
+def _split(ref):
+    """Our reference is Nod's request id and the digest of the card it answers for."""
+    request_id, _, digest = _reference(ref).rpartition("_")
+    return (request_id, digest) if request_id and re.fullmatch(r"[0-9a-f]{64}", digest) else (ref, None)
+
+
 def _matching_ids(value, ref):
     if isinstance(value, dict):
         for key, child in value.items():
@@ -134,7 +176,7 @@ def _matching_ids(value, ref):
 
 
 class NodSurface:
-    def __init__(self, base_url, issuer_token, *, channel="default", timeout=15.0):
+    def __init__(self, base_url, issuer_token, *, channel="default", timeout=15.0, devices=None):
         try:
             if not isinstance(base_url, str) or any(c.isspace() or ord(c) < 32 for c in base_url):
                 raise ValueError
@@ -153,6 +195,7 @@ class NodSurface:
         self._token = issuer_token
         self._channel = channel
         self._timeout = timeout
+        self._devices = devices  # the trusted devices' file; None when only cancelling
 
     @classmethod
     def from_env(cls) -> "NodSurface | None":
@@ -164,7 +207,11 @@ class NodSurface:
         token = os.environ.get("TOOLSTACK_NOD_TOKEN")
         if not (url and token):
             return None
-        return cls(url, token, channel=os.environ.get("TOOLSTACK_NOD_CHANNEL", "default"))
+        return cls(url, token, channel=os.environ.get("TOOLSTACK_NOD_CHANNEL", "default"),
+                   devices=nod_signature.devices_file(os.environ.get("TOOLSTACK_BROKER_DB") or default_db_path()))
+
+    def _trusted(self) -> list[dict]:
+        return nod_signature.load_devices(self._devices) if self._devices else []
 
     def _call(self, method: str, path: str, body: dict | None = None) -> dict:
         data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -186,6 +233,8 @@ class NodSurface:
         return result
 
     def open(self, card: OperationCard) -> str:
+        if not self._trusted():
+            raise NoTrustedDevice("run `python3 -m admin trust-device NAME` first")
         namespace = str(uuid.UUID(card.installation_id)) if card.installation_id else None
         if namespace is None:
             raise ValueError("persistent installation identity required")
@@ -198,11 +247,7 @@ class NodSurface:
             "fields": [{"label": _label(entry["field"]), "value": _plain(entry["value"])}
                        for entry in details["selected_fields"]]
                       + ([{"label": "Endpoint", "value": card.endpoint}] if card.endpoint else []),
-            "options": [
-                {"id": "approve", "label": "Approve", "kind": "approve"},
-                {"id": "reject", "label": "Reject", "kind": "reject",
-                 "destructive": True},
-            ],
+            "options": _OPTIONS,
             "dedupe_key": f"toolstack:{namespace}:{card.request_id}",
             "notification": {"redact": True},  # nothing sensitive on a lock screen
         }
@@ -220,18 +265,60 @@ class NodSurface:
             payload["body_markdown"] = "\n\n".join(md)
         if card.link:
             payload["links"] = [{"label": card.link[0], "url": card.link[1]}]
+        return self._post(payload)
+
+    def _post(self, payload):
+        """Create the card and hand back our reference to it, once Nod has shown it stored what we sent."""
         result = self._call("POST", "/api/v1/requests", payload)
         ref = _reference(result.get("request_id"))
         if not _matching_ids(result, ref):
             raise ValueError("Nod returned mismatched request identifiers")
-        return ref
+        text = (result.get("request") or {}).get("card")
+        if not isinstance(text, str):
+            raise CardChanged("Nod returned no card text; Toolstack needs Nod 2")
+        written = {"id": ref, **payload}
+        if not _says(json.loads(text), written, {"created_at", "expires_at", "recipients_commitment",
+                                                 "decision_resolution"}):
+            self.cancel(ref)
+            raise CardChanged("Nod's card doesn't say what was asked")
+        return _reference(f"{ref}_{nod_signature.card_digest(text)}")
+
+    def _decision(self, ref):
+        return self._call("GET", f"/api/v1/requests/{ref}/decision")
+
+    def trust(self, name: str, code: str, wait: float = 600, every: float = 2) -> dict:
+        """Ask for one approval and trust the device that signs it, in place of an earlier one of that name.
+        This once, the Nod server's word is taken for which key is the device's."""
+        payload = {
+            "channel_id": self._channel, "title": f"Trust this device: {name}",
+            "summary": f"Approve only on the device you want, and only if your terminal shows {code}.",
+            "options": _OPTIONS, "dedupe_key": f"toolstack-device:{uuid.uuid4()}", "notification": {"redact": True},
+        }
+        ref, digest = _split(self._post(payload))
+        deadline = time.monotonic() + wait
+        while True:
+            data = self._decision(ref)
+            decision = data.get("decision")
+            if data.get("status") == "resolved" and isinstance(decision, dict):
+                break
+            if data.get("status") != "pending" or time.monotonic() > deadline:
+                self.cancel(ref)
+                raise nod_signature.Unproven("nobody approved the card")
+            time.sleep(every)
+        if (decision.get("option_id"), decision.get("option_kind")) != ("approve", "approve"):
+            raise nod_signature.Unproven("the card was rejected")
+        signature = decision.get("signature") or {}
+        device = {"name": name, "user_id": decision.get("actor_user_id"), "device_id": decision.get("actor_device_id"),
+                  "key_id": signature.get("key_id"), "public_key": signature.get("public_key")}
+        nod_signature.check(decision, ref, digest, [device])
+        nod_signature.save_devices(self._devices, [d for d in self._trusted() if d["name"] != name] + [device])
+        return device
 
     def poll(self, ref: str) -> SurfaceState:
-        _reference(ref)
+        ref, digest = _split(ref)
         try:
-            data = self._call("GET", f"/api/v1/requests/{ref}/decision")
+            data = self._decision(ref)
         except urllib.error.HTTPError as exc:
-            exc.close()
             if exc.code == 404:
                 return SurfaceState(approval.EXPIRED)  # gone -> treat as expired
             raise RuntimeError(f"nod poll failed: HTTP {exc.code}")
@@ -239,31 +326,34 @@ class NodSurface:
             raise RuntimeError(f"nod unreachable: {exc.reason}")
         if not isinstance(data, dict) or data.get("request_id") != ref or not _matching_ids(data, ref):
             raise ValueError("Nod returned mismatched request identifiers")
-        return _to_state(data)
+        return self._to_state(data, ref, digest)
 
     def cancel(self, ref: str) -> None:
         try:
-            _reference(ref)
+            ref, _ = _split(ref)
             self._call("POST", f"/api/v1/requests/{ref}/cancel")
         except Exception:
             pass  # best effort; the broker has already recorded the local outcome
 
-
-def _to_state(data: dict) -> SurfaceState:
-    status = data.get("status", "pending")
-    if status == "expired":
-        return SurfaceState(approval.EXPIRED)
-    if status == "cancelled":
-        return SurfaceState(approval.CANCELLED)
-    decision = data.get("decision")
-    if status != "resolved" or not isinstance(decision, dict):
-        return SurfaceState(approval.PENDING)
-    pair = (decision.get("option_id"), decision.get("option_kind"))
-    approver = decision.get("actor_user_id")
-    note = decision.get("text")
-    decided_at = decision.get("resolved_at")  # nod's decision time (ISO 8601) -> decided_at
-    if pair == ("approve", "approve"):
-        return SurfaceState(approval.APPROVED, approver, note, decided_at)
-    if pair == ("reject", "reject"):
-        return SurfaceState(approval.REJECTED, approver, note, decided_at)
-    return SurfaceState(approval.PENDING)  # dismiss / other -> not an approval
+    def _to_state(self, data: dict, ref: str, digest: str | None) -> SurfaceState:
+        status = data.get("status", "pending")
+        if status == "expired":
+            return SurfaceState(approval.EXPIRED)
+        if status == "cancelled":
+            return SurfaceState(approval.CANCELLED)
+        decision = data.get("decision")
+        if status != "resolved" or not isinstance(decision, dict):
+            return SurfaceState(approval.PENDING)
+        outcome = {("approve", "approve"): approval.APPROVED, ("reject", "reject"): approval.REJECTED}.get(
+            (decision.get("option_id"), decision.get("option_kind")))
+        if outcome is None:
+            return SurfaceState(approval.PENDING)  # dismiss / other -> not an approval
+        decided_at = decision.get("resolved_at")  # nod's decision time (ISO 8601) -> decided_at
+        try:
+            nod_signature.check(decision, ref, digest, self._trusted())
+        except nod_signature.Unproven as why:
+            log.warning("nod reported %s for %s, but %s", outcome, ref, why)
+            # Nobody can prove who said no, or wrote the note. Not running it is safe either way.
+            return SurfaceState(approval.REJECTED if outcome == approval.REJECTED else approval.UNVERIFIED,
+                                decided_at=decided_at)
+        return SurfaceState(outcome, decision["actor_user_id"], decision.get("text"), decided_at)

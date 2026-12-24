@@ -329,8 +329,8 @@ Surface-native ids and option kinds are *metadata*, not authority.
   `notification.redact = true` so lock-screen push leaks nothing. (No `callback_url`
   is set; there is no broker callback route.)
 - Decision (from the decision read) → SurfaceDecision: `option_kind`
-  `approve*` → approved, `reject*` → rejected; `text` → note; `actor_user_id` →
-  approver.
+  `approve` → approved, `reject` → rejected; `text` → note; `actor_user_id` →
+  approver, both only when signed.
 
 ### Trust rules (non-negotiable)
 
@@ -341,8 +341,8 @@ Surface-native ids and option kinds are *metadata*, not authority.
   approval. The broker reads every approval from the decision read.
 - **The broker's timer is authoritative.** It fails closed on its own timeout
   regardless of nod, and ignores decisions that arrive after expiry.
-- For hardened deployments, the broker may additionally require
-  `decision.signature.verified == true` (nod signs decisions on-device).
+- **An approval needs a trusted device's signature**, checked by the broker against keys
+  it holds. nod's own `verified` flag is not used.
 
 Full spec for writing another adapter:
 [docs/approval-surface-adapter.md](approval-surface-adapter.md).

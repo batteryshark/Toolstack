@@ -74,14 +74,15 @@ class Boundaries(unittest.TestCase):
 
     def test_fake_decision_mapping(self):
         self.assertEqual(subject.decision('opaque', False)['status'], 'pending')
-        resolved = subject.decision('opaque', True)
+        resolved = subject.decision('opaque', True, {'option_kind': 'approve'})
         self.assertEqual(resolved['request_id'], 'opaque')
         self.assertEqual(resolved['decision']['option_kind'], 'approve')
 
     def test_fake_http_without_socket(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            server = SimpleNamespace(kind='nod', root=root, credential='fake-issuer', control='separate-control', cards={})
+            server = SimpleNamespace(kind='nod', root=root, credential='fake-issuer', control='separate-control', cards={},
+                                     device=subject.software_device().Device())
             def request(path, payload=None, token='fake-issuer'):
                 handler = object.__new__(subject.FixtureHandler)
                 handler.server, handler.path = server, path
@@ -92,7 +93,7 @@ class Boundaries(unittest.TestCase):
                 handler.respond = lambda code, data: result.append((code, data))
                 handler.dispatch(payload is not None)
                 return result[0]
-            payload = {'dedupe_key': 'fixture', 'options': []}
+            payload = {'dedupe_key': 'fixture', 'options': [], 'notification': {}}
             self.assertEqual(request('/api/v1/requests', payload, 'wrong')[0], 401)
             code, result = request('/api/v1/requests', payload)
             ref = result['request_id']

@@ -99,7 +99,7 @@ results and same-account file/memory access may expose values.
 
 See [adapter](approval-surface-adapter.md): poll-only, exact resolved option IDs,
 persistent installation namespace, private reason, full-action/generation binding,
-redirect refusal. Nod is trusted, not independently compromise-verified.
+redirect refusal. An approval needs a trusted device's signature.
 
 Admin `/api/*` uses an operator session bearer from `/api/login`, distinct from
 caller tokens. HTML uses session cookie plus CSRF. Shared broker.operations owns

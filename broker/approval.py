@@ -15,6 +15,7 @@ from dataclasses import dataclass
 PENDING = "pending"
 APPROVED = "approved"
 REJECTED = "rejected"
+UNVERIFIED = "unverified"  # reported as approved, but not provably by a trusted device
 EXPIRED = "expired"
 CANCELLED = "cancelled"
 
@@ -39,7 +40,7 @@ class OperationCard:
 
 @dataclass(frozen=True)
 class SurfaceState:
-    outcome: str  # PENDING / APPROVED / REJECTED / EXPIRED / CANCELLED
+    outcome: str  # one of the outcomes above
     approver: str | None = None
     note: str | None = None
     decided_at: str | None = None  # when the human answered, per the surface (ISO 8601)
