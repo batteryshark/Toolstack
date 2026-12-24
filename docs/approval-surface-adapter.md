@@ -23,7 +23,7 @@ The shared validator rejects literal `*` anywhere, including literal-star keys;
 `/` remains valid and empty root pointer invalid. Admin preserves absent versus [].
 
 Only resolved decisions with issued ID/kind pairs `(approve, approve)` and
-`(reject, reject_with_text)` normalize to approval/rejection. Returned request IDs
+`(reject, reject)` normalize to approval/rejection. Returned request IDs
 must match, including optional nested IDs. Prefix matches/unissued options cannot
 authorize. Approver/note are metadata. Deferred claim rechecks local authority,
 expiry, policy, generation and immutable full-action digest. Same/external-origin

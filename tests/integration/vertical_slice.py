@@ -376,7 +376,7 @@ field = "PROOF"
         check('no preapproval tool effect', not (temp / 'effects').exists())
         ref = nod_request['id']
         check('published Nod issued exact approval option pairs',
-              {(o['id'], o['kind']) for o in nod_request['options']} == {('approve', 'approve'), ('reject', 'reject_with_text')})
+              {(o['id'], o['kind']) for o in nod_request['options']} == {('approve', 'approve'), ('reject', 'reject')})
         digest = nod_request.get('signing', {}).get('request_digest') or nod_request['request_digest']
         nonce = str(uuid.uuid4())
         signed_at = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')

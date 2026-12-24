@@ -518,7 +518,7 @@ def acceptance(root, origins, wheel):
         check('pending receipt deduplicated', retry['request_id'] == request_id and retry['reused'])
         check('no preapproval effect', not (root / 'effects').exists())
         card = json.loads((root / 'card-1.json').read_text())
-        check('exact approval options', {(o['id'], o['kind']) for o in card['options']} == {('approve', 'approve'), ('reject', 'reject_with_text')})
+        check('exact approval options', {(o['id'], o['kind']) for o in card['options']} == {('approve', 'approve'), ('reject', 'reject')})
         fields = {f['label']: f['value'] for f in card['fields']}
         check('full digest and generation', len(fields['Full request SHA-256']) == 64 and bool(fields['Operation generation']))
         check('private action omitted', private not in json.dumps(card) and reason not in json.dumps(card))

@@ -324,7 +324,7 @@ Surface-native ids and option kinds are *metadata*, not authority.
 
 - OperationCard → `CreateDecisionRequest`: `title` = the one-sentence decision;
   `fields` = caller/tool/op/target/risk/policy; `links` = audit + runbook;
-  `options` = approve / approve_with_text / reject_with_text(destructive);
+  `options` = approve / reject(destructive);
   `dedupe_key` = broker `request_id` (retry-safe); `expires_at` = broker timeout;
   `notification.redact = true` so lock-screen push leaks nothing. (No `callback_url`
   is set; there is no broker callback route.)
