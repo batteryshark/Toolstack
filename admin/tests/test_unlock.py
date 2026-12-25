@@ -1,5 +1,6 @@
 """Changing anything needs an unlock: a Nod card approved with the page's code, for one browser, ten minutes."""
 
+import html
 import json
 import os
 import re
@@ -29,7 +30,7 @@ HARMLESS = {
     "GET": {"/login", "/", "/config", "/callers/{name}/settings", "/callers/{name}/policy", "/callers/{name}/tools",
             "/tools", "/tools/new", "/tools/add", "/tools/{tool_id}/edit", "/toolstack", "/unlock"},
     "POST": {"/login", "/logout", "/unlock", "/broker/{action}", "/toolyard/tools/{tool_id}/{action}",
-             "/callers/revoke", "/tokens/revoke", "/toolstack/check"},
+             "/callers/revoke", "/tokens/revoke"},
     "DELETE": {"/unlock"},
 }
 
@@ -422,6 +423,25 @@ class AForgottenDevice(UnlockCase):
             with self.subTest(broken):
                 self.assertEqual(self.create_caller(client, "thief", key), 403)
                 self.assertEqual(self.look(client, key)["state"], "locked")
+
+
+class WithoutAnUpdateRoutine(UnlockCase):
+    def test_the_page_shows_the_command_and_updates_nothing(self):
+        client = self.browser()
+        with mock.patch.object(toolstack_update, "install") as install, \
+             mock.patch.object(toolstack_update, "RUNNING", {"commit": "a" * 40, "commit_date": "", "subject": "s"}):
+            page = client.get("/toolstack").text
+            reply = client.post("/toolstack/update", data={"_csrf": client.csrf, "_unlock": self.unlock(client), "commit": "0" * 40})
+        install.assert_not_called()
+        self.assertEqual((reply.status_code, reply.headers["location"]), (303, "/toolstack"))
+        self.assertNotIn("action='/toolstack", page)
+        self.assertIn(html.escape(toolstack_update.host_command()), page)
+
+    def test_outside_a_checkout_there_is_no_command(self):
+        with mock.patch.object(toolstack_update, "RUNNING", None):
+            page = self.browser().get("/toolstack").text
+        self.assertIn("not running from a git checkout", page)
+        self.assertNotIn("<pre>", page)
 
 
 class TheUpdateButton(UnlockCase):

@@ -20,7 +20,7 @@ from .dashboard import dashboard_view, token_reveal_banner
 from .layout import esc, page
 from .login import login_view
 from .tools import tool_add_view, tool_editor_view, tools_view
-from .toolstack import host_update_view, toolstack_view
+from .toolstack import toolstack_view
 from .unlock import locked_view
 
 __all__ = [
@@ -28,7 +28,6 @@ __all__ = [
     "config_view",
     "dashboard_view",
     "esc",
-    "host_update_view",
     "locked_view",
     "login_view",
     "page",

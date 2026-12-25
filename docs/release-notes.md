@@ -13,7 +13,8 @@
 - **The Mac app, the desktop window and the admin's JSON API (`/api/`) are gone.** Use the page, or `brokerctl` in scripts.
 - **The Nod address, token and channel** then change only on the host: `python3 -m admin set-nod URL`.
 - **Update Toolstack can start your own update routine** (`TOOLSTACK_UPDATE_REQUEST`, see
-  [deploy](../deploy/README.md#your-own-update-routine)). `TOOLSTACK_PANEL_UPDATES` is gone: remove it.
+  [deploy](../deploy/README.md#your-own-update-routine)). Without one, the page shows the command to run on the
+  host; it no longer changes its own code. `TOOLSTACK_PANEL_UPDATES` is gone: remove it.
 - **A tool's own files can't run a program when you add or update it.** So a tool added from a folder no longer
   shows a commit; one added from a Git address still does.
 - **Your note on a card reaches the agent as you wrote it.** Before, version numbers, addresses and long notes were cut.

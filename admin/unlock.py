@@ -37,7 +37,7 @@ OPEN = frozenset(
         "/tools", "/tools/new", "/tools/add", "/tools/{tool_id}/edit", "/toolstack", "/unlock")]
     + [("POST", path) for path in (
         "/login", "/logout", "/unlock", "/broker/{action}", "/toolyard/tools/{tool_id}/{action}",   # start, stop, restart
-        "/callers/revoke", "/tokens/revoke", "/toolstack/check")]
+        "/callers/revoke", "/tokens/revoke")]
     + [("DELETE", "/unlock")])
 
 

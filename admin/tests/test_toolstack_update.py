@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import tempfile
@@ -22,10 +23,9 @@ class Install(unittest.TestCase):
         self.git(self.tmp, "clone", "-q", "origin.git", "work")
         self.push("first", "pyproject.toml", PYPROJECT)
         self.git(self.tmp, "clone", "-q", "origin.git", "checkout")
-        for name, value in (("REPO", self.repo), ("RUNNING", None)):
-            patch = mock.patch.object(toolstack_update, name, value)
-            patch.start()
-            self.addCleanup(patch.stop)
+        patch = mock.patch.object(toolstack_update, "REPO", self.repo)
+        patch.start()
+        self.addCleanup(patch.stop)
         patch = mock.patch.object(toolstack_update, "_refresh_venv", return_value="refreshed")
         self.refresh = patch.start()
         self.addCleanup(patch.stop)
@@ -48,22 +48,35 @@ class Install(unittest.TestCase):
     def test_installs_exactly_the_commit_main_is_at(self):
         start = self.head()
         shown = self.push("docs", "README.md", "x\n")
-        self.assertEqual(toolstack_update.check() | {"commit_date": ""},
-                         {"commit": shown, "commit_date": "", "subject": "docs", "ahead": 1, "local": 0})
-        result = toolstack_update.install(shown)
-        self.assertEqual((result["was"]["commit"], result["now"]["commit"], self.head()), (start, shown, shown))
+        self.assertNotEqual(start, shown)
+        self.assertEqual(toolstack_update.install(shown), {"venv": "unchanged"})
+        self.assertEqual(self.head(), shown)
         self.assertEqual(self.git(self.repo, "branch", "--show-current"), "")    # detached
-        self.assertEqual((result["venv"], result["units"]), ("unchanged", []))
         self.refresh.assert_not_called()                                         # README is not installed by pip
-        self.assertEqual([command for _, command in result["steps"]], [toolstack_update.RESTART])
 
-    def test_packaged_code_refreshes_the_venv_and_a_unit_change_needs_install_sh(self):
-        self.push("code", "admin/x.py", "x = 1\n")
-        result = toolstack_update.install(self.push("unit", "deploy/toolstack-admin.service", "[Unit]\n"))
+    def test_packaged_code_refreshes_the_venv(self):
+        self.assertEqual(toolstack_update.install(self.push("code", "admin/x.py", "x = 1\n")), {"venv": "refreshed"})
         self.refresh.assert_called_once()
-        self.assertEqual(result["units"], ["deploy/toolstack-admin.service"])
-        self.assertTrue(result["steps"][0][1].endswith("deploy/install.sh"))
-        self.assertEqual(result["steps"][-1][1], toolstack_update.RESTART)
+
+    def test_the_command_for_the_host_does_what_it_says(self):
+        """Run as shown, with stand-ins for sudo, the service restart and pip."""
+        new = self.push("code", "admin/x.py", "x = 1\n")
+        self.git(self.repo, "checkout", "-q", "--detach")          # as an earlier update leaves it
+        bin, log = self.tmp / "bin", self.tmp / "log"
+        bin.mkdir()
+        for name, script in (("sudo", 'if [ "$1" = -u ]; then shift 2; fi; exec "$@"'),
+                             ("systemctl", f'echo "systemctl $*" >> {log}'),
+                             ("python", f'echo "$PWD $*" >> {log}')):
+            (bin / name).write_text(f"#!/bin/sh\n{script}\n")
+            (bin / name).chmod(0o755)
+        with mock.patch.object(toolstack_update.sys, "executable", str(bin / "python")):
+            command = toolstack_update.host_command()
+        subprocess.run(["sh", "-c", command], check=True, capture_output=True, cwd=self.tmp,
+                       env={**os.environ, "PATH": f"{bin}:{os.environ['PATH']}"})
+        self.assertEqual(self.head(), new)
+        self.assertEqual(log.read_text().splitlines(), [
+            f"{self.repo} -m pip install --no-cache-dir --quiet .[admin,vault] -r admin/requirements.txt "
+            "-c admin/requirements-lock.txt", "systemctl restart toolstack-sps toolstack-admin"])
 
     def test_refuses_and_changes_nothing(self):
         start = self.head()

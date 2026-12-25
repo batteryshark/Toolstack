@@ -57,17 +57,15 @@ Private umask/directories do not isolate processes sharing the same uid.
 
 ## Updates, backup and restore
 
-The admin panel's **Update Toolstack** page shows the commit the panel is running, fetches
-`origin main`, and checks out exactly the commit it showed (detached), refusing if main has
-moved since or the checkout has local changes. It refreshes `admin/.venv` when what pip
-installs changed. It runs as the service user and restarts nothing: it prints what to run,
-normally `sudo systemctl restart toolstack-sps toolstack-admin`, plus `sudo deploy/install.sh`
-first when a unit template changed. It takes no SQLite snapshot.
+The admin panel's **Update Toolstack** page shows the commit the panel is running and the command
+that updates this host: it checks out the current main (detached), refreshes `admin/.venv` as the service
+user and restarts the services. Run `sudo deploy/install.sh` before the restart when a unit template changed.
+The panel itself changes no code. The command takes no SQLite snapshot.
 
 ### Your own update routine
 
-If root already has a routine that updates this host, the page can start that one instead. The page only says
-"now"; it never says what to run or which version.
+If root already has a routine that updates this host, the page gets an **Update** button that starts it. The page
+only says "now"; it never says what to run or which version.
 
 - Make a folder the service account can't write to, holding an empty file `request` that it owns. Set
   `TOOLSTACK_UPDATE_REQUEST=/that/folder/request` in `admin.env`, and add `ReadWritePaths=/that/folder/request` to

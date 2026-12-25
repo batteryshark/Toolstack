@@ -939,15 +939,12 @@ def create_app() -> FastAPI:
             "Restart the broker if its entrypoint or operations changed." + (" Upstream secret declarations differ; local declarations were kept. Review them in Edit."
                                        if tool.get("secret_declarations_changed") else "")))
 
-    # --- update Toolstack itself (the checkout this panel runs from) ----------
-    def toolstack_page(request: Request, user: str, **shown) -> HTMLResponse:
-        if toolstack_update.by_host():
-            return HTMLResponse(views.host_update_view(
-                user=user, csrf=csrf_for(request), running=toolstack_update.RUNNING,
-                update=toolstack_update.last_update(), **shown))
+    # --- update Toolstack itself: only the host does, by its own routine or by hand ---
+    def toolstack_page(request: Request, user: str, error=None) -> HTMLResponse:
+        by_host = toolstack_update.by_host()
         return HTMLResponse(views.toolstack_view(
-            user=user, csrf=csrf_for(request), running=toolstack_update.RUNNING,
-            checkout=toolstack_update.head(), **shown))
+            user=user, csrf=csrf_for(request), running=toolstack_update.RUNNING, by_host=by_host, error=error,
+            **({"update": toolstack_update.last_update()} if by_host else {"command": toolstack_update.host_command()})))
 
     @app.get("/toolstack")
     async def toolstack(request: Request):
@@ -956,27 +953,12 @@ def create_app() -> FastAPI:
             return redirect("/login")
         return toolstack_page(request, user)
 
-    @app.post("/toolstack/check")
-    async def toolstack_check(request: Request):
+    @app.post("/toolstack/update")
+    async def ask_for_update(request: Request):
         user = current_user(request)
         if not user:
             return redirect("/login")
         if not csrf_ok(request, await read_form(request)):
-            return toolstack_page(request, user, error="Invalid CSRF token.")
-        if toolstack_update.by_host():
-            return redirect("/toolstack")
-        try:
-            return toolstack_page(request, user, main=await work.run(toolstack_update.check))
-        except ValueError as exc:
-            return toolstack_page(request, user, error=str(exc))
-
-    @app.post("/toolstack/update")
-    async def toolstack_install(request: Request):
-        user = current_user(request)
-        if not user:
-            return redirect("/login")
-        data = await read_form(request)
-        if not csrf_ok(request, data):
             return toolstack_page(request, user, error="Invalid CSRF token.")
         if toolstack_update.by_host():
             record(broker_config.load(), user, "toolstack_update_asked", {})
@@ -984,16 +966,7 @@ def create_app() -> FastAPI:
                 toolstack_update.ask_host()
             except OSError as exc:
                 return toolstack_page(request, user, error=f"Could not ask for the update: {exc.strerror}.")
-            return redirect("/toolstack")
-        try:
-            result = await work.run(toolstack_update.install, data.get("commit", ""))
-        except ValueError as exc:
-            return toolstack_page(request, user, error=str(exc))
-        with open_store(broker_config.load()) as store:
-            operations.record_admin_event(store, user, "toolstack_updated", {
-                "was": result["was"]["commit"], "now": result["now"]["commit"],
-                "venv": result["venv"], "units": result["units"]})
-        return toolstack_page(request, user, result=result)
+        return redirect("/toolstack")
 
     return app
 
