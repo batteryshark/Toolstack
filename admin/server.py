@@ -1,7 +1,8 @@
 """The admin web app (FastAPI). Server-rendered HTML, loopback-only.
 
 Every route except the login pages requires a valid signed-session cookie; every
-state-changing POST also verifies a session-bound CSRF token. Data mutations go
+state-changing POST also verifies a session-bound CSRF token. Whatever adds power also
+needs an unlock, checked once in front of all routes (:mod:`admin.unlock`). Data mutations go
 through :mod:`broker.operations` (shared with ``brokerctl``, so one audit trail);
 the broker process is driven through :mod:`admin.supervisor`. Secrets are never
 rendered back: the nod token is write-only, and tool secret values are not handled
@@ -19,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from broker import operations
@@ -26,7 +28,7 @@ from broker.registry import Registry
 from toolyard import openapi_import
 
 from . import (api, auth, broker_config, loginguard, settings, supervisor,
-               tool_authoring, tool_sources, toolstack_update, toolyard_ops, views)
+               tool_authoring, tool_sources, toolstack_update, toolyard_ops, unlock, views)
 from .reconciler import RECONCILE_LOCK, start_reconciler_thread
 from .sps_link import SPSLink
 from .store_access import open_store
@@ -46,6 +48,40 @@ def create_app() -> FastAPI:
     settings.load_or_create_session_keyring()  # fail at startup, not on the first request
     guard = loginguard.LoginGuard()  # shared by /login and /api/login
     app = FastAPI(title="Toolstack Admin", docs_url=None, redoc_url=None, openapi_url=None)
+
+    unlocks = unlock.Unlocks()
+
+    def session_token(request: Request) -> str:
+        """The session a route will act for: the API's bearer token, or the pages' cookie."""
+        return (api.bearer(request) if request.url.path.startswith("/api/") else session_value(request)) or ""
+
+    # The first middleware registered runs last, right in front of the routes.
+    @app.middleware("http")
+    async def changes_need_an_unlock(request: Request, call_next):
+        refusal = None
+        if not unlock.is_open(app, request.scope) and broker_config.load().unlock_needed():
+            refusal = await locked(request)
+        response = refusal or await call_next(request)
+        # Another port of this host name is the same site to a browser, so its frame of this page is signed in.
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
+
+    async def locked(request: Request):
+        """None if this request carries its session's unlock, else the refusal."""
+        api_call = request.url.path.startswith("/api/")
+        as_json = api_call or request.headers.get("accept") == "application/json"
+        token = session_token(request)
+        user = auth.verify_session(token, request.state.session_keys)
+        if not user:
+            return JSONResponse({"detail": "unauthorized"}, status_code=401) if as_json else redirect("/login")
+        key = request.headers.get(unlock.HEADER) or ("" if api_call else (await read_form(request)).get(unlock.FIELD, ""))
+        if unlocks.allows(key, token):
+            return None
+        if not as_json:
+            return HTMLResponse(views.locked_view(user=user, csrf=csrf_for(request)), status_code=403)
+        message = ("Locked, so nothing was changed. " + ("Make this change on the admin page in a browser, after "
+                   "pressing Unlock there. A script can ask with POST /api/unlock." if api_call else "Press Unlock first."))
+        return JSONResponse({"detail": message, "error": message, "outcome": "rejected", "locked": True}, status_code=403)
 
     @app.middleware("http")
     async def trusted_host(request: Request, call_next):
@@ -246,10 +282,64 @@ def create_app() -> FastAPI:
         data = await read_form(request)
         if not csrf_ok(request, data):
             return redirect("/")
-        auth.revoke_session(request.cookies.get(SESSION_COOKIE, ""), request.state.session_keys)
+        unlocks.end_session(session_token(request))
+        auth.revoke_session(session_token(request), request.state.session_keys)
         resp = redirect("/login")
         resp.delete_cookie(SESSION_COOKIE)
         return resp
+
+    # --- the unlock -----------------------------------------------------------
+    def answer(state: dict, status: int = 200) -> JSONResponse:
+        return JSONResponse(state, status_code=status, headers={"Cache-Control": "no-store"})
+
+    def record(config, user: str, event: str, details: dict) -> None:
+        with open_store(config) as store:
+            operations.record_admin_event(store, user, event, details)
+
+    @app.post("/unlock")
+    @app.post("/api/unlock")
+    async def ask_for_unlock(request: Request):
+        token = session_token(request)
+        user = auth.verify_session(token, request.state.session_keys)
+        if not user:
+            return answer({"detail": "unauthorized"}, 401)
+        if not request.url.path.startswith("/api/") and not csrf_ok(request, await read_form(request)):
+            return answer({"detail": "Reload the page, then press Unlock again."}, 403)
+        config = broker_config.load()
+        if not config.unlock_needed():
+            return answer({"state": "off"})
+        try:
+            asked = await run_in_threadpool(unlocks.ask, token, config.build_surface())
+        except unlock.Refused as why:
+            return answer({"detail": str(why)}, why.status)
+        record(config, user, "unlock_asked", {})
+        return answer(asked)
+
+    @app.get("/unlock")
+    @app.get("/api/unlock")
+    async def look_at_unlock(request: Request):
+        token = session_token(request)
+        user = auth.verify_session(token, request.state.session_keys)
+        if not user:
+            return answer({"detail": "unauthorized"}, 401)
+        config = broker_config.load()
+        if not config.unlock_needed():
+            return answer({"state": "off"})
+        state, event = await run_in_threadpool(unlocks.look, request.headers.get(unlock.HEADER, ""), token,
+                                               config.build_surface())
+        if event:
+            record(config, user, *event)
+        return answer(state)
+
+    @app.delete("/unlock")
+    @app.delete("/api/unlock")
+    async def end_unlock(request: Request):
+        # Needs no CSRF token: only whoever holds the key can end it, and another site can't send the header.
+        ended = unlocks.end(request.headers.get(unlock.HEADER, ""), session_token(request))
+        surface = broker_config.load().build_surface()
+        if ended and not ended.approved and surface:
+            await run_in_threadpool(surface.cancel, ended.ref)
+        return answer({"state": "locked"})
 
     # --- dashboard ------------------------------------------------------------
     @app.get("/")
@@ -689,6 +779,8 @@ def create_app() -> FastAPI:
             return HTMLResponse(views.tool_editor_view(
                 user=user, csrf=csrf_for(request), backend=settings.sps_info(), mode="new", tool=tool,
                 dir_value=dir_path, error="; ".join(errors)))
+        with open_store(config) as store:  # an earlier tool with this id may have left permissions behind
+            operations.forget_tool(store, tool["id"], user, surface=config.build_surface())
         tool_authoring.write(dir_path, tool, confirm_secret_items=data.get("confirm_secret_items") == "1")
         norm_dir = str(Path(dir_path))  # normalize so the later removable check matches
         if norm_dir not in config.tool_dirs:
@@ -808,12 +900,11 @@ def create_app() -> FastAPI:
             else:
                 tool = await work.run(tool_sources.add_from_path, src_val, config.tools_root, existing_ids,
                                       confirm_secret_items=data.get("confirm_secret_items") == "1")
+            operator_audit.tool_added(config, tool, user)
         except tool_sources.NoManifest:
             return again("No toolyard.toml at that location; use “Author a tool” to create one.")
         except ValueError as exc:
             return again(str(exc))
-        with open_store(config) as store:
-            operations.record_admin_event(store, user, "tool_created", {"tool": tool["id"], "dir": tool["path"]})
         tools, error = safe_list_tools(config)
         return HTMLResponse(views.tools_view(user=user, csrf=csrf_for(request),
             tools=[t for t in tools if t['id'] == tool['id']], tools_root=config.tools_root,
@@ -851,6 +942,10 @@ def create_app() -> FastAPI:
 
     # --- update Toolstack itself (the checkout this panel runs from) ----------
     def toolstack_page(request: Request, user: str, **shown) -> HTMLResponse:
+        if toolstack_update.by_host():
+            return HTMLResponse(views.host_update_view(
+                user=user, csrf=csrf_for(request), running=toolstack_update.RUNNING,
+                update=toolstack_update.last_update(), **shown))
         return HTMLResponse(views.toolstack_view(
             user=user, csrf=csrf_for(request), running=toolstack_update.RUNNING,
             checkout=toolstack_update.head(), **shown))
@@ -869,8 +964,8 @@ def create_app() -> FastAPI:
             return redirect("/login")
         if not csrf_ok(request, await read_form(request)):
             return toolstack_page(request, user, error="Invalid CSRF token.")
-        if tool_sources.panel_updates_off():
-            return toolstack_page(request, user, error=tool_sources.PANEL_UPDATES_OFF)
+        if toolstack_update.by_host():
+            return redirect("/toolstack")
         try:
             return toolstack_page(request, user, main=await work.run(toolstack_update.check))
         except ValueError as exc:
@@ -884,8 +979,13 @@ def create_app() -> FastAPI:
         data = await read_form(request)
         if not csrf_ok(request, data):
             return toolstack_page(request, user, error="Invalid CSRF token.")
-        if tool_sources.panel_updates_off():
-            return toolstack_page(request, user, error=tool_sources.PANEL_UPDATES_OFF)
+        if toolstack_update.by_host():
+            record(broker_config.load(), user, "toolstack_update_asked", {})
+            try:
+                toolstack_update.ask_host()
+            except OSError as exc:
+                return toolstack_page(request, user, error=f"Could not ask for the update: {exc.strerror}.")
+            return redirect("/toolstack")
         try:
             result = await work.run(toolstack_update.install, data.get("commit", ""))
         except ValueError as exc:
@@ -898,7 +998,7 @@ def create_app() -> FastAPI:
 
     # JSON operator API (bearer-token auth) for native / automation clients: same ops,
     # JSON face. See admin/api.py (T-029).
-    api.add_api_routes(app, guard)
+    api.add_api_routes(app, guard, unlocks)
     return app
 
 

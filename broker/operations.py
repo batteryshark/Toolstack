@@ -97,8 +97,8 @@ def create_caller(store: Store, name: str, allow, review, operator: str, deny=No
 
 
 def _cancel_pending_approvals(store: Store, caller_id: int, surface, operator: str,
-                              reason: str) -> int:
-    """Cancel a caller's pending approvals: mark each terminal in the store (so the
+                              reason: str, tool: str | None = None) -> int:
+    """Cancel a caller's pending approvals, or only those for ``tool``: mark each terminal in the store (so the
     parked request can never execute even if a human later taps approve) and
     best-effort withdraw it from the approval surface. Returns the count cancelled.
 
@@ -108,6 +108,8 @@ def _cancel_pending_approvals(store: Store, caller_id: int, surface, operator: s
     rows = store.pending_approvals_for_caller(caller_id)
     cancelled = 0
     for row in rows:
+        if tool is not None and row["tool"] != tool:
+            continue
         if not store.finish_pending(row["request_id"], "expired", "cancelled"):
             continue
         cancelled += 1
@@ -199,9 +201,10 @@ def revoke_token(store: Store, prefix: str, operator: str, surface=None) -> int:
     return count
 
 
-def forget_tool(store: Store, tool: str, operator: str) -> None:
-    """Drop every caller's rules for a removed tool, so a later tool with the same id starts denied."""
+def forget_tool(store: Store, tool: str, operator: str, surface=None) -> None:
+    """Drop every caller's rules and waiting requests for ``tool``: it was removed, or a new one is taking its id."""
     for caller in store.list_callers():
+        _cancel_pending_approvals(store, caller["id"], surface, operator, "tool_forgotten", tool)
         before = store.policy_for(caller["id"])
         after = dict(before)
         for key in ("tools", "disabled_functions"):
@@ -209,5 +212,5 @@ def forget_tool(store: Store, tool: str, operator: str) -> None:
                 after[key] = {t: rules for t, rules in before[key].items() if t != tool}
         if "enabled" in before:
             after["enabled"] = [t for t in before["enabled"] if t != tool]
-        if after != before and not store.compare_and_set_policy(caller["id"], before, after, operator):
-            raise ValueError(f"Policy for {caller['name']} changed during removal; try again")
+        if after != before and not store.compare_and_set_policy(caller["id"], before, after, operator, tool):
+            raise ValueError(f"Policy for {caller['name']} changed meanwhile; try again")

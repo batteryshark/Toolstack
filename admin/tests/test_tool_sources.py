@@ -348,17 +348,43 @@ class Update(unittest.TestCase):
         git("add", "-A")
         git("commit", "-qm", "v1")
         first = git("rev-parse", "HEAD")
-        self.assertNotIn("commit", tool_sources.read_source(self.dest))   # added before it was a checkout
-        self.assertIn(f"was unknown, now {first[:7]} (", tool_sources.update(self.dest)["commit_change"])
-        self.assertEqual(tool_sources.read_source(self.dest)["commit"], first)
-        (self.src / "app.py").write_text("v2\n", encoding="utf-8")
-        self.assertTrue(tool_sources.update(self.dest)["commit_change"].endswith("+ uncommitted changes"))
-        git("commit", "-qam", "v2")
-        second = git("rev-parse", "HEAD")
-        result = tool_sources.update(self.dest)
-        self.assertEqual(result["commit"], second)
-        self.assertRegex(result["commit_change"], rf"^was {first[:7]} \(.*, now {second[:7]} \(")
-        self.assertRegex(tool_sources.update(self.dest)["commit_change"], rf"^already at {second[:7]} \(")
+        self.assertIn("no commit recorded", tool_sources.update(self.dest)["commit_change"])   # added from a folder
+        url = "https://git.example.test/weather"   # an address the panel accepts; git reads the folder for it
+        tool_sources.write_source(self.dest, {"type": "github", "url": url, "subdir": "", "ref": ""})
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_VALUE_0": url,
+                                          "GIT_CONFIG_KEY_0": f"url.{self.src}.insteadOf"}):
+            self.assertIn(f"was unknown, now {first[:7]} (", tool_sources.update(self.dest)["commit_change"])
+            self.assertEqual(tool_sources.read_source(self.dest)["commit"], first)
+            (self.src / "app.py").write_text("v2\n", encoding="utf-8")
+            git("commit", "-qam", "v2")
+            second = git("rev-parse", "HEAD")
+            result = tool_sources.update(self.dest)
+            self.assertEqual(result["commit"], second)
+            self.assertRegex(result["commit_change"], rf"^was {first[:7]} \(.*, now {second[:7]} \(")
+            self.assertRegex(tool_sources.update(self.dest)["commit_change"], rf"^already at {second[:7]} \(")
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_folder_with_its_own_git_settings_runs_nothing(self):
+        # An unpacked download can bring a .git whose settings name programs, in the folder or above it.
+        marker = self.tmp / "ran"
+        for name, setting in {"fsmonitor": '[core]\n\tfsmonitor = "touch %s; false"\n',
+                              "filter": '[filter "x"]\n\tclean = "touch %s; cat"\n'}.items():
+            with self.subTest(name):
+                repo = self.tmp / name
+                tool = repo / "tools" / "weather"
+                tool.mkdir(parents=True)
+                (tool / "toolyard.toml").write_text(MANIFEST, encoding="utf-8")
+                (tool / "app.py").write_text("v1\n", encoding="utf-8")
+                (tool / ".gitattributes").write_text("app.py filter=x\n", encoding="utf-8")
+                for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "v1"]):
+                    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+                with open(repo / ".git" / "config", "a", encoding="utf-8") as config:
+                    config.write(setting % marker)
+                os.utime(tool / "app.py", (1, 1))   # git has to look at the file again
+                added = tool_sources.add_from_path(str(tool), str(self.tmp / f"root-{name}"))
+                self.assertFalse(marker.exists(), "adding ran it")
+                tool_sources.update(added["path"])
+                self.assertFalse(marker.exists(), "updating ran it")
 
     def test_update_without_sidecar_is_rejected(self):
         plain = self.tmp / "plain"

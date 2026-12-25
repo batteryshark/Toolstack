@@ -31,8 +31,8 @@ def card_digest(text: str) -> str:
     return hashlib.sha256(b"nod-card-v1\n" + text.encode("utf-8")).hexdigest()
 
 
-def check(decision: dict, request_id: str, digest: str | None, devices: list[dict]) -> None:
-    """Raise Unproven unless one of `devices` signed exactly this answer to the card with this digest."""
+def check(decision: dict, request_id: str, digest: str | None, devices: list[dict]) -> dict:
+    """The one of `devices` that signed exactly this answer to the card with this digest, or raise Unproven."""
     signature = decision.get("signature")
     if not isinstance(signature, dict):
         raise Unproven("the answer isn't signed")
@@ -55,6 +55,7 @@ def check(decision: dict, request_id: str, digest: str | None, devices: list[dic
     lines["text_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
     signed = "nod-decision-v1\n" + "".join(f"{name}:{value}\n" for name, value in lines.items())
     _verify(device["public_key"], signed.encode("utf-8"), signature.get("signature"))
+    return device
 
 
 def _verify(public_key, signed, signature) -> None:

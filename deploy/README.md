@@ -64,6 +64,21 @@ installs changed. It runs as the service user and restarts nothing: it prints wh
 normally `sudo systemctl restart toolstack-sps toolstack-admin`, plus `sudo deploy/install.sh`
 first when a unit template changed. It takes no SQLite snapshot.
 
+### Your own update routine
+
+If root already has a routine that updates this host, the page can start that one instead. The page only says
+"now"; it never says what to run or which version.
+
+- Make a folder the service account can't write to, holding an empty file `request` that it owns. Set
+  `TOOLSTACK_UPDATE_REQUEST=/that/folder/request` in `admin.env`, and add `ReadWritePaths=/that/folder/request` to
+  the panel's unit.
+- Update opens that file for writing, empties it and closes it. A root-owned path unit with
+  `PathChanged=/that/folder/request` starts the routine. The routine must not read the file.
+- The routine writes `/that/folder/request.result`, readable by the service account, under another name first and
+  then renames it. The first line is `running`, `done` or `failed`; everything after it is shown as text.
+- Pressing Update twice must be harmless, and the routine must survive the panel's restart, so it can't run
+  inside the panel's unit.
+
 `redeploy-toolstack` snapshots SQLite with the SQLite backup API before restarting
 services (seven snapshots retained). These contain sensitive arguments/results;
 directories are private and copies need equivalent protection. A SQLite snapshot

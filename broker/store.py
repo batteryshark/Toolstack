@@ -238,7 +238,10 @@ class Store:
         self._write_policy(caller_id, policy)
         self._conn.commit()
 
-    def _write_policy(self, caller_id: int, policy: dict) -> None:
+    def _write_policy(self, caller_id: int, policy: dict, only_tool: str | None = None) -> None:
+        """A changed policy ends the caller's waiting requests: all of them, or only ``only_tool``'s when
+        nothing else changed. The others are then tied to the new policy, or they could never run."""
+        now, before = time.time(), self.policy_for(caller_id)
         self._conn.execute(
             """
             INSERT INTO caller_policies (caller_id, policy_json, updated_at)
@@ -246,13 +249,17 @@ class Store:
             ON CONFLICT(caller_id) DO UPDATE SET policy_json = excluded.policy_json,
                                                  updated_at = excluded.updated_at
             """,
-            (caller_id, json.dumps(policy), time.time()),
+            (caller_id, json.dumps(policy), now),
         )
-        self._conn.execute("UPDATE approvals SET status='cancelled' WHERE status='pending' AND request_id IN (SELECT id FROM requests WHERE caller_id=? AND status='pending_approval')", (caller_id,))
-        self._conn.execute("UPDATE requests SET status='denied', error='approval_invalidated', arguments_json=NULL, action_json=NULL,updated_at=? WHERE caller_id=? AND status='pending_approval'", (time.time(), caller_id))
+        if only_tool is not None:
+            self._conn.execute("UPDATE requests SET policy_binding=? WHERE caller_id=? AND tool!=? AND policy_binding=? AND status IN ('received','pending_approval')",
+                               (json.dumps(policy, sort_keys=True), caller_id, only_tool, json.dumps(before, sort_keys=True)))
+        ended = "caller_id=? AND status='pending_approval' AND (? IS NULL OR tool=?)"
+        self._conn.execute(f"UPDATE approvals SET status='cancelled' WHERE status='pending' AND request_id IN (SELECT id FROM requests WHERE {ended})", (caller_id, only_tool, only_tool))
+        self._conn.execute(f"UPDATE requests SET status='denied', error='approval_invalidated', arguments_json=NULL, action_json=NULL,updated_at=? WHERE {ended}", (now, caller_id, only_tool, only_tool))
 
     def compare_and_set_policy(self, caller_id: int, before: dict, after: dict,
-                               operator: str) -> bool:
+                               operator: str, only_tool: str | None = None) -> bool:
         """Commit both settings tabs, approval invalidation and audit together.
 
         The write lock closes the read/write race with other admin and CLI connections.
@@ -265,7 +272,7 @@ class Store:
             if caller is None or caller["revoked_at"] is not None or self.policy_for(caller_id) != before:
                 self._conn.rollback()
                 return False
-            self._write_policy(caller_id, after)
+            self._write_policy(caller_id, after, only_tool)
             self._conn.execute(
                 "INSERT INTO audit_events (at, component, event_type, outcome, correlation_id, request_id, details_json) "
                 "VALUES (?, 'admin', 'settings_changed', 'ok', ?, NULL, ?)",

@@ -19,7 +19,7 @@ def remove_tool(config, tool_id, user):
     if not matches and (not config.tools_root or path.parent != Path(config.tools_root).resolve()):
         raise ValueError(f'Ownership unknown for {tool_id}; folder was not removed')
     with open_store(config) as store:  # First: if a later step fails, the tool is still there but denied.
-        operations.forget_tool(store, tool_id, user)
+        operations.forget_tool(store, tool_id, user, surface=config.build_surface())
     if matches:
         toolyard_ops.stop(tool_id)
         updated = replace(config, tool_dirs=[p for p in config.tool_dirs if Path(p).resolve() != path])

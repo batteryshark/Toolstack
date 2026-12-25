@@ -30,16 +30,6 @@ _IGNORE = shutil.ignore_patterns(".git", "__pycache__", "*.pyc", SIDECAR)
 _GIT_URL_RE = re.compile(r"^(https?://|git@|ssh://)")
 
 
-# TOOLSTACK_PANEL_UPDATES=off (admin.env) turns off the panel's Update, for tools and for Toolstack, on a
-# deployment whose code changes only through an approved path of its own.
-PANEL_UPDATES_OFF = ("The panel's updates are off on this deployment (TOOLSTACK_PANEL_UPDATES=off): code changes "
-                     "go through its own approved path.")
-
-
-def panel_updates_off() -> bool:
-    return os.environ.get("TOOLSTACK_PANEL_UPDATES", "").strip().lower() == "off"
-
-
 class NoManifest(Exception):
     """The source folder has no toolyard.toml: it's code, not yet a tool. The caller decides
     whether to author a manifest for it (a separate flow) rather than treating this as an error."""
@@ -67,7 +57,7 @@ def add_from_path(source: str, tools_root: str, existing_ids=(), *, confirm_secr
         # otherwise discover() could list both the source and the copy as the same tool
         raise ValueError("source folder is inside the tools dir; choose a folder outside it")
     return _ingest(src, root, existing_ids,
-                   {"type": "path", "source": str(src.resolve()), **git_head(src)},
+                   {"type": "path", "source": str(src.resolve())},
                    confirm_secret_items=confirm_secret_items)
 
 
@@ -132,39 +122,24 @@ def git_env() -> dict:
             "GIT_SSH_COMMAND": "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes"}
 
 
-_COMMIT_KEYS = ("commit", "commit_date", "commit_dirty")
+def git_head(clone: Path) -> dict:
+    """The commit a clone we just made is at: ``{commit, commit_date}`` (full hash, ISO committer date).
 
-
-def git_head(tool_dir: Path) -> dict:
-    """The commit a tool's files are being copied from: ``{commit, commit_date}`` (full hash, ISO
-    committer date) when ``tool_dir`` is in a git checkout, else ``{}`` so nothing is recorded.
-    ``commit_dirty`` marks a path source whose folder differs from that commit (uncommitted or
-    untracked files get copied too), so the panel doesn't claim a commit the files don't match.
-
-    Git obeys the config of the repository it finds, which can name programs to run. So ask about a clone
-    at its root, where git finds the config it wrote itself, and never let git take a tool's own files
-    (HEAD, objects/, refs/, config) for a repository. An unpacked folder's own .git is still obeyed."""
-    def git(*args) -> str:
-        return subprocess.run(["git", "-c", "safe.bareRepository=explicit", "-C", str(tool_dir), *args],
-                              capture_output=True, text=True, timeout=30, check=True, env=git_env()).stdout
+    Only for our own clones. Git obeys the settings of the repository it finds, which can name programs to
+    run, so it never runs in a folder somebody else may have prepared: tools added from one show no commit."""
     try:
-        if not git("ls-files", "--", ".").strip():
-            return {}   # an untracked folder that merely sits inside someone's checkout
-        commit, date = git("log", "-1", "--format=%H%n%cI").split()
-        head = {"commit": commit, "commit_date": date}
-        if git("status", "--porcelain", "--", ".").strip():
-            head["commit_dirty"] = True
-        return head
+        commit, date = subprocess.run(["git", "-C", str(clone), "log", "-1", "--format=%H%n%cI"], capture_output=True,
+                                      text=True, timeout=30, check=True, env=git_env()).stdout.split()
+        return {"commit": commit, "commit_date": date}
     except (OSError, ValueError, subprocess.SubprocessError):
-        return {}   # no git, not a checkout, no commits yet, or a checkout git won't read
+        return {}
 
 
 def commit_label(source: dict | None) -> str:
     """``1a2b3c4 (2026-12-08)`` for a recorded source commit, or ``unknown``."""
     if not source or not source.get("commit"):
         return "unknown"
-    return (f"{source['commit'][:7]} ({source.get('commit_date', '')[:10]})"
-            + (" + uncommitted changes" if source.get("commit_dirty") else ""))
+    return f"{source['commit'][:7]} ({source.get('commit_date', '')[:10]})"
 
 
 def update(dir_path: str | Path) -> dict:
@@ -173,8 +148,6 @@ def update(dir_path: str | Path) -> dict:
     ``{id, type, description, path}``. Raises ``NoManifest`` (source lost its manifest) or
     ``ValueError`` (not added via TSR / source gone / id changed / broken). A github source is
     re-cloned (third-party code, still never executed here)."""
-    if panel_updates_off():
-        raise ValueError(PANEL_UPDATES_OFF)
     dest = Path(dir_path)
     source = read_source(dest)
     if not source:
@@ -197,8 +170,8 @@ def update(dir_path: str | Path) -> dict:
         if not (new_dir / "toolyard.toml").exists():
             raise NoManifest(str(new_dir))
         was = commit_label(source)
-        source = ({k: v for k, v in source.items() if k not in _COMMIT_KEYS}
-                  | git_head(Path(tmp) / "repo" if kind == "github" else new_dir))
+        source = ({k: v for k, v in source.items() if not k.startswith("commit")}
+                  | (git_head(Path(tmp) / "repo") if kind == "github" else {}))
         now = commit_label(source)
         merged = tool_authoring.read(new_dir)   # upstream operations + entrypoint
         # the managed dir is named by id (_ingest: root/<id>), so this guards against the source
@@ -219,7 +192,7 @@ def update(dir_path: str | Path) -> dict:
     td = load_tool(dest / "toolyard.toml")
     return {"id": td.id, "type": td.type, "description": td.description, "path": str(dest),
             "commit": source.get("commit"), "commit_date": source.get("commit_date"),
-            "commit_change": ("no commit recorded (the source is not a git checkout)" if now == "unknown"
+            "commit_change": ("no commit recorded (its source is a folder)" if now == "unknown"
                               else f"already at {now}" if was == now else f"was {was}, now {now}"),
             "secret_declarations_changed": upstream_secrets != local["secrets"],
             "secret_declarations": {"kept": local["secrets"], "upstream": upstream_secrets}}
