@@ -8,7 +8,6 @@ from admin.views.callers import policy_view
 from admin.views.dashboard import _callers_section
 from admin.views.layout import page
 from admin.views.tools import tools_view, tool_add_view, tool_editor_view
-from desktop.app import startup_error
 
 POLICY_MORE = r"""
 const compare=Array.from(form.querySelectorAll('button')).find(b=>b.textContent==='Reload to compare');
@@ -234,7 +233,6 @@ def fixtures():
     for name,html,checks,returned in specs:
         for width in (1440,1180):
             result.append(dict(name=f'{name}-{width}',html=instrument(html,checks,returned),width=width,height=900))
-    result.append(dict(name='shell-startup-620',html=instrument(startup_error('http://127.0.0.1:8780','Admin exited with status 7 before /login responded.'),"check(document.body.textContent.includes('status 7'),'shell observed cause');check(document.querySelector('#retry')!==null,'shell Retry available');let retries=0;window.pywebview={api:{retry:()=>{retries++;}}};document.querySelector('#retry').click();document.querySelector('#retry').click();check(retries===1,'shell Retry button latches synthetic duplicate clicks');"),width=620,height=360))
     from admin.tests.settings_fixtures import settings_fixtures
     return result + settings_fixtures(instrument)
 

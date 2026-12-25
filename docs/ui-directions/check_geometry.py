@@ -56,4 +56,4 @@ with tempfile.TemporaryDirectory(prefix='toolstack-geometry-') as tmp:
  print(json.dumps({k:v for k,v in result.items() if k!='results'},indent=2))
  for frame in result['results']:
   if frame['errors']:print(frame['frame'],json.dumps(frame['errors'][:3]))
- assert result['frames']==81 and not result['failures'] and result['regression_footer_detected']
+ assert result['frames']==27 and not result['failures'] and result['regression_footer_detected']

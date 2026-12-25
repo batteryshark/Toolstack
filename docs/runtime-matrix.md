@@ -20,13 +20,12 @@ hardening, not implemented release guarantees.
 | Docker runner + SPS | Unsupported | Recipe image smoke/build/start does not prove SPS connectivity, lifecycle, isolation or recovery |
 | Seatbelt + SPS | Unsupported | Network policy/lifecycle unproven |
 | One-box Docker compose | Bounded Linux build/create/start proven; experimental SPS deployment | Real onebox and echo API/MCP images exercised at `78ea904`; no automatic SPS supervisor; not Docker+SPS lifecycle/isolation/recovery proof |
-| Native Mac app | Local release build and separate Apple Development signature verification passed | 75 native tests at `78ea904`; live interaction/Keychain acceptance open; no full web parity or distribution readiness |
 | Fresh retained-wheel Mac full stack, `7eac4f9` / production `78ea904` | PASS: 42 harness checks including lifecycle, 2.912s; installed origins/bytes verified; admin restart/persisted recovery and independent owned cleanup pass | Bounded clean-install check achieved; fake Nod only, no GUI or SPS restart; not Linux installer/systemd or release acceptance |
 
 Release checks exercise Python 3.11 runtime, wheel contents and isolated wheel
 imports/CLIs. They are not full integration, sandbox or provider certification.
 See the [source-bound milestone table](security-contracts.md#dependency-and-validation-evidence)
-for full tracked Python, package, native and offscreen evidence. The historical
+for full tracked Python, package and offscreen evidence. The historical
 589-check run included a stale health assertion failure; it is not the current
 qualification or a pending 589-check repair gate. Older counts are not added to
 current milestones. Synthetic events do not certify trusted keyboard/Tab/Escape,

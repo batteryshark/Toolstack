@@ -7,10 +7,12 @@ Requires the admin venv (FastAPI + httpx):
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 import tomllib
@@ -101,6 +103,56 @@ class AdminApp(unittest.TestCase):
         self.assertNotEqual(broker_config.load().port, 9999)
         response = self.client.post("/login", data={"username": "admin", "password": "replacement-fake"})
         self.assertIn("Toolstack Admin", response.text)
+
+    def test_signing_out_ends_only_that_session_also_after_a_restart(self):
+        browsers = [TestClient(self.client.app, base_url="http://127.0.0.1") for _ in range(2)]
+        for browser in browsers:
+            browser.post("/login", data={"username": "admin", "password": PASSWORD})
+        cookies = [dict(browser.cookies) for browser in browsers]
+        self.assertNotEqual(*cookies)
+        browsers[0].post("/logout", data={"_csrf": _csrf(browsers[0].get("/").text)})
+        restarted = create_app()
+        self.assertEqual([TestClient(restarted, base_url="http://127.0.0.1", cookies=cookie)
+                          .get("/", follow_redirects=False).status_code for cookie in cookies], [303, 200])
+        self.assertEqual((settings.config_dir() / "revoked-sessions.json").stat().st_mode & 0o777, 0o600)
+
+    def test_host_is_checked_before_login(self):
+        def login(host):
+            return self.client.post("/login", headers={"Host": host}, follow_redirects=False,
+                                    data={"username": "admin", "password": PASSWORD}).status_code
+        for host in ("attacker.invalid", "localhost.attacker.invalid", "127.0.0.1.attacker.invalid"):
+            self.assertEqual(login(host), 400)
+        for host in ("localhost:8780", "127.0.0.1:8780", "[::1]:8780"):
+            self.assertEqual(login(host), 303)
+        with mock.patch.dict(os.environ, {"TOOLSTACK_ADMIN_HOST": "configured.invalid", "TOOLSTACK_ADMIN_ALLOW_NONLOOPBACK": "1"}):
+            self.assertEqual(login("configured.invalid"), 303)
+
+    def test_missing_session_keys_fail_closed(self):
+        self._login()
+        settings.session_secret_file().unlink()
+        self.assertEqual(self.client.get("/").status_code, 503)
+
+    def test_pre_keyring_session_key_fails_closed_until_hard_rotation(self):
+        self._login()
+        settings._write_private(settings.session_secret_file(), "raw-legacy-secret-value")
+        self.assertEqual(self.client.get("/").status_code, 503)
+        self.assertEqual(self.client.post("/login", data={"username": "admin", "password": PASSWORD}).status_code, 503)
+        with self.assertRaises(ValueError):
+            create_app()
+        settings.rotate_session_key()
+        self.assertEqual(self.client.get("/", follow_redirects=False).headers["location"], "/login")
+        self._login()
+
+    def test_login_upgrades_a_weaker_password_hash_in_place(self):
+        salt = b"0123456789abcdef"
+        digest = hashlib.scrypt(PASSWORD.encode(), salt=salt, n=16384, r=8, p=1)
+        settings.write_password_hash("$".join(["scrypt", "16384", "8", "1",
+            base64.urlsafe_b64encode(salt).decode(), base64.urlsafe_b64encode(digest).decode()]))
+        self.assertEqual(self.client.post("/login", data={"username": "admin", "password": "wrong"}).status_code, 401)
+        self.assertTrue(auth.needs_rehash(settings.read_password_hash()))
+        self._login()
+        self.assertFalse(auth.needs_rehash(settings.read_password_hash()))
+        self._login()
 
     def test_create_app_starts_reconciler_when_sps_unconfigured(self):
         with mock.patch.dict(os.environ, {"TOOLSTACK_SPS_ENV": "/nonexistent/sps.env"}), \
@@ -227,6 +279,87 @@ class AdminApp(unittest.TestCase):
                          {"tools": {"echo": {"say": "review"}}, "enabled": ["echo"]})
         self.assertTrue(any(e["event_type"] == "policy_changed" for e in store.audit_events()))
         self.assertTrue(any(e["event_type"] == "tools_changed" for e in store.audit_events()))
+
+    def _post(self, path, **data):
+        """Post a form with the page's CSRF token, signing in first if needed."""
+        if not self.client.cookies:
+            self._login()
+        return self.client.post(path, data={"_csrf": _csrf(self.client.get("/").text), **data})
+
+    def _audit(self):
+        return self._store().recent_audit(limit=500)
+
+    def test_creating_a_caller_needs_a_new_name(self):
+        self.assertIn("Caller name is required", self._post("/callers", name=" ").text)
+        self._post("/callers", name="hermes")
+        self.assertIn("Could not create caller", self._post("/callers", name="hermes").text)
+        self.assertEqual([c["name"] for c in self._store().list_callers()], ["hermes"])
+
+    def test_revoke_caller_and_unknown_caller(self):
+        self._post("/callers", name="hermes")
+        self.assertIn("ghost", self._post("/callers/revoke", name="ghost").text)
+        self.assertEqual(len(self._store().list_callers()), 1)
+        self._post("/callers/revoke", name="hermes")
+        self.assertEqual(self._store().list_callers(), [])
+
+    def test_refresh_token_replaces_the_old_one(self):
+        first = _token_from_banner(self._post("/callers", name="hermes").text)
+        second = _token_from_banner(self._post("/callers/refresh-token", name="hermes").text)
+        self.assertNotEqual(first, second)
+        self.assertIsNone(authenticate(self._store(), f"Bearer {first}"))
+        self.assertIsNotNone(authenticate(self._store(), f"Bearer {second}"))
+
+    def test_an_empty_token_prefix_revokes_nothing(self):
+        token = _token_from_banner(self._post("/callers", name="hermes").text)
+        self._post("/tokens/revoke", prefix="  ")
+        self.assertIsNotNone(authenticate(self._store(), f"Bearer {token}"))
+
+    def test_dashboard_shows_requests_without_their_arguments(self):
+        from broker.audit import AuditLog
+        from broker.context import BrokerContext
+        from broker.request_lifecycle import submit
+        from broker.tests.support import FakeRuntime, make_registry, seed_caller
+        store = self._store()
+        token = seed_caller(store, allow=["echo.say"])
+        ctx = BrokerContext(store=store, registry=make_registry({"echo": {"say": "read"}}), runtime=FakeRuntime(),
+                            audit=AuditLog(store, sink=None))
+        submit(ctx, authenticate(store, f"Bearer {token}"), "echo", "say", {"private": "fake-payload"}, "fake-correlation")
+        self._login()
+        page = self.client.get("/").text
+        self.assertIn("<td>echo.say</td><td>completed</td>", page)
+        self.assertNotIn("fake-payload", page)
+
+    def test_broker_start_calls_supervisor_and_audits(self):
+        with mock.patch("admin.supervisor.start") as start:
+            self._post("/broker/start")
+        start.assert_called_once()
+        self.assertIn(("admin", "broker_started"), [(e["component"], e["event_type"]) for e in self._audit()])
+
+    def test_failed_broker_start_is_unknown_and_unknown_action_does_nothing(self):
+        with mock.patch("admin.supervisor.start", side_effect=RuntimeError("private diagnostic")):
+            response = self._post("/broker/start")
+        self.assertEqual(response.headers["X-Toolstack-Mutation-Outcome"], "unknown")
+        self.assertNotIn("private diagnostic", response.text)
+        self.assertIn("Unknown broker action", self._post("/broker/bogus").text)
+        self.assertEqual([e for e in self._audit() if e["event_type"].startswith("broker_")], [])
+
+    def test_config_saves_validates_and_never_shows_the_nod_token(self):
+        self._post("/config", approval_ttl="7200", rate_limit="0", nod_url="https://nod.example/boop",
+                   nod_channel="ops", nod_token="fake-sensitive-token")
+        self._post("/config", rate_limit="5", nod_token="")   # blank keeps it
+        saved = broker_config.load()
+        self.assertEqual((saved.approval_ttl, saved.rate_limit, saved.nod_url, saved.nod_channel, saved.nod_token),
+                         (7200, 5, "https://nod.example/boop", "ops", "fake-sensitive-token"))
+        for port in ("0", "x"):
+            self.assertIn("Invalid config", self._post("/config", port=port).text)
+        self.assertEqual(broker_config.load(), saved)
+        for path in ("/", "/config"):
+            self.assertNotIn("fake-sensitive-token", self.client.get(path).text)
+        # The audit names the changed fields, never their values.
+        events = self._audit()
+        self.assertEqual([set(e["details"]["fields"]) for e in events if e["event_type"] == "config_changed"],
+                         [{"approval_ttl", "rate_limit", "nod_url", "nod_channel", "nod_token"}, {"rate_limit"}])
+        self.assertNotIn("fake-sensitive-token", json.dumps([e["details"] for e in events]))
 
     def test_web_edits_preserve_unrendered_authority(self):
         self._login()
@@ -393,7 +526,6 @@ class AdminApp(unittest.TestCase):
         # The earlier tool's folder was deleted by hand, so nothing cleared its permissions then.
         self._login()
         csrf = _csrf(self.client.get("/").text)
-        api = {"Authorization": f"Bearer {self.client.post('/api/login', json={'password': PASSWORD}).json()['token']}"}
         self.client.post("/callers", data={"name": "writer", "_csrf": csrf})
         store = self._store()
         writer = store.caller_by_name("writer")["id"]
@@ -407,8 +539,6 @@ class AdminApp(unittest.TestCase):
                     "operations": [{"name": "today", "risk": "read", "args": []}], "secrets": []}
         ways = {
             "folder": lambda: self.client.post("/tools/add-source", data={"kind": "path", "source": str(src), "_csrf": csrf}),
-            "api": lambda: self.client.post("/api/tools", json={"source": str(src)}, headers=api),
-            "api manifest": lambda: self.client.post("/api/tools", json={"source": str(code), "manifest": manifest}, headers=api),
             "author": lambda: self.client.post("/tools/new", data={"dir": str(code), "tool_json": json.dumps(manifest), "_csrf": csrf}),
         }
         for way, add in ways.items():
@@ -433,6 +563,45 @@ class AdminApp(unittest.TestCase):
         r = self.client.post("/tools/add-source",
                              data={"kind": "path", "source": str(empty), "_csrf": csrf})
         self.assertIn("Author a tool", r.text)   # NoManifest -> actionable guidance, not a 500
+
+    def test_add_from_folder_rejects_a_used_id_and_an_empty_path(self):
+        src = Path(self.tmp, "src-echo")
+        src.mkdir()
+        (src / "toolyard.toml").write_text(self._src_manifest("v1", ["today"]).replace("weather", "echo"), encoding="utf-8")
+        before = Path(self.tmp, "tools", "echo", "toolyard.toml").read_text()
+        self.assertIn("already exists", self._post("/tools/add-source", kind="path", source=str(src)).text)
+        self.assertEqual(Path(self.tmp, "tools", "echo", "toolyard.toml").read_text(), before)
+        self.assertIn("<div class='error'>", self._post("/tools/add-source", kind="path", source="").text)
+
+    def test_add_tool_from_git(self):
+        def fake_clone(cmd, *a, **k):
+            if "clone" not in cmd:                     # git_head asking: the fake clone has no .git
+                raise subprocess.CalledProcessError(128, cmd)
+            dest = Path(cmd[-1])           # `git clone ... -- <url> <dest>`
+            dest.mkdir(parents=True)
+            (dest / "toolyard.toml").write_text(self._src_manifest("v1", ["go"]), encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+        with mock.patch("admin.tool_sources.shutil.which", return_value="/usr/bin/git"), \
+             mock.patch("admin.tool_sources.subprocess.run", side_effect=fake_clone) as run:
+            self.assertIn("<div class='error'>", self._post("/tools/add-source", kind="github", repo="file:///etc/passwd").text)
+            run.assert_not_called()
+            self.assertIn("Added weather", self._post("/tools/add-source", kind="github",
+                                                      repo="https://github.com/x/y", ref="main").text)
+        self.assertTrue(Path(self.tmp, "tools", "weather", "toolyard.toml").exists())
+
+    def test_update_needs_a_known_tool_with_a_source(self):
+        before = Path(self.tmp, "tools", "echo", "toolyard.toml").read_text()
+        self.assertIn("<div class='error'>", self._post("/tools/echo/update-source").text)   # written by hand, no source
+        self.assertEqual(Path(self.tmp, "tools", "echo", "toolyard.toml").read_text(), before)
+        self.assertIn("no such tool: ghost", self._post("/tools/ghost/update-source").text)
+
+    def test_tool_start_stop_restart_are_audited(self):
+        for action in ("start", "stop", "restart"):
+            with mock.patch(f"admin.toolyard_ops.{action}") as run:
+                self._post(f"/toolyard/tools/echo/{action}")
+            run.assert_called_once()
+        self._post("/toolyard/tools/echo/frobnicate")
+        self.assertEqual([e["event_type"] for e in self._audit()], ["tool_started", "tool_stopped", "tool_restarted"])
 
     def test_bad_tool_degrades_to_banner_not_500(self):
         # A hand-edited tool with no port makes toolyard.config.load raise (T-023); every
@@ -558,6 +727,19 @@ class AdminApp(unittest.TestCase):
         self.assertNotIn(str(newdir), broker_config.load().tool_dirs)
         self.assertTrue((newdir / "toolyard.toml").exists())  # files left on disk
 
+    def test_remove_external_tool_keeps_the_other_sources(self):
+        folder, other = Path(self.tmp, "external"), str(Path(self.tmp, "other"))
+        folder.mkdir()
+        (folder / "toolyard.toml").write_text(self._src_manifest("v1", ["today"]), encoding="utf-8")
+        config = broker_config.load()
+        config.tool_dirs = [str(folder), other]
+        broker_config.save(config)
+        with mock.patch("admin.tool_removal.toolyard_ops.stop") as stop:
+            self.assertIn("files retained on disk", self._post("/tools/weather/remove").text)
+        stop.assert_called_once_with("weather")
+        self.assertEqual(broker_config.load().tool_dirs, [other])
+        self.assertTrue((folder / "toolyard.toml").exists())
+
     def test_activity_views_are_filterable(self):
         self._login()
         html = self.client.get("/").text
@@ -605,6 +787,21 @@ class AdminApp(unittest.TestCase):
         data = tomllib.loads((Path(self.tmp, "tools", "echo", "toolyard.toml")).read_text())
         self.assertEqual(data["operations"][0]["risk"], "destructive")
         self.assertEqual(data["entrypoint"]["command"], "python3 app.py")
+
+    def test_edit_tool_replaces_secret_declarations_and_refuses_bad_ones(self):
+        tool = {"id": "echo", "type": "api", "command": "python3 app.py", "image": "", "port": 4601,
+                "operations": [{"name": "say", "risk": "read", "description": "", "args": []}],
+                "secrets": [{"name": "api_key", "field": "NEW_KEY", "writable": False},
+                            {"name": "token", "field": "TOKEN", "writable": True, "item": "oauth"}]}
+        manifest = Path(self.tmp, "tools", "echo", "toolyard.toml")
+        before = manifest.read_text()
+        self.assertIn("<div class='error'>", self._post("/tools/echo/edit", tool_json=json.dumps(tool)).text)
+        bad = {**tool, "secrets": [{"name": "bad name", "field": "X"}]}
+        self.assertIn("<div class='error'>", self._post("/tools/echo/edit", tool_json=json.dumps(bad)).text)
+        self.assertIn("no such tool: ghost", self._post("/tools/ghost/edit", tool_json=json.dumps(tool)).text)
+        self.assertEqual(manifest.read_text(), before)
+        self.assertIn("Saved tool echo", self._post("/tools/echo/edit", tool_json=json.dumps(tool), confirm_secret_items="1").text)
+        self.assertEqual({s["field"] for s in tomllib.loads(manifest.read_text())["secrets"]}, {"NEW_KEY", "TOKEN"})
 
 
 if __name__ == "__main__":

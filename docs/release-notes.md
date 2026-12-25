@@ -10,8 +10,7 @@
   else, press **Unlock** and type the page's code into the Nod card; it stays open for 10 minutes. Before, the password
   or a stolen session was enough. It starts with your first trusted device and can't be switched off.
   Details: [the unlock](../admin/README.md#the-unlock).
-- **Scripts and the Mac app** that change things through the admin's JSON API are refused without an unlock. The Mac
-  app can't ask for one yet; use the page in a browser.
+- **The Mac app, the desktop window and the admin's JSON API (`/api/`) are gone.** Use the page, or `brokerctl` in scripts.
 - **The Nod address, token and channel** then change only on the host: `python3 -m admin set-nod URL`.
 - **Update Toolstack can start your own update routine** (`TOOLSTACK_UPDATE_REQUEST`, see
   [deploy](../deploy/README.md#your-own-update-routine)). `TOOLSTACK_PANEL_UPDATES` is gone: remove it.

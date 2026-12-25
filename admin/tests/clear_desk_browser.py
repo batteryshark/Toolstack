@@ -1,7 +1,7 @@
 """Bounded real Chrome DOM checks, with fake fetch receipts and no live backend.
 
 Run as a module. Only installed Chrome, isolated profile, owned temporary files.
-Evidence distinguishes rendered DOM checks from live service / native testing.
+Evidence distinguishes rendered DOM checks from live service testing.
 """
 import json
 import subprocess

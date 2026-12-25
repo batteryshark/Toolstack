@@ -27,7 +27,7 @@ from broker import operations
 from broker.registry import Registry
 from toolyard import openapi_import
 
-from . import (api, auth, broker_config, loginguard, settings, supervisor,
+from . import (auth, broker_config, loginguard, settings, supervisor,
                tool_authoring, tool_sources, toolstack_update, toolyard_ops, unlock, views)
 from .reconciler import RECONCILE_LOCK, start_reconciler_thread
 from .sps_link import SPSLink
@@ -41,19 +41,29 @@ log = logging.getLogger(__name__)
 SESSION_COOKIE = "toolstack_admin_session"
 
 
+def audit_login_failure(ip: str, username: str) -> None:
+    """Record a denied ``admin.login_failed`` audit event: IP + attempted username, NEVER the
+    submitted password. Best-effort (auditing must not change the login response); the login
+    throttle bounds how many of these an attacker can drive."""
+    try:
+        with open_store(broker_config.load()) as store:
+            # Cap the attacker-controlled username: the login surface is unauthenticated and the
+            # request body is uncapped, so an unbounded username would be a disk-write amplifier.
+            operations.record_admin_denied(store, "login_failed",
+                                           {"ip": ip, "username": username[:256]})
+    except Exception as exc:
+        log.warning("could not audit login failure from %s: %s", ip, exc)
+
+
 def create_app() -> FastAPI:
     # Fail closed: no admin login configured means no app (no default credentials).
     if settings.read_password_hash() is None:
         raise RuntimeError("no admin password set; run: python3 -m admin set-password")
     settings.load_or_create_session_keyring()  # fail at startup, not on the first request
-    guard = loginguard.LoginGuard()  # shared by /login and /api/login
+    guard = loginguard.LoginGuard()
     app = FastAPI(title="Toolstack Admin", docs_url=None, redoc_url=None, openapi_url=None)
 
     unlocks = unlock.Unlocks()
-
-    def session_token(request: Request) -> str:
-        """The session a route will act for: the API's bearer token, or the pages' cookie."""
-        return (api.bearer(request) if request.url.path.startswith("/api/") else session_value(request)) or ""
 
     # The first middleware registered runs last, right in front of the routes.
     @app.middleware("http")
@@ -68,19 +78,16 @@ def create_app() -> FastAPI:
 
     async def locked(request: Request):
         """None if this request carries its session's unlock, else the refusal."""
-        api_call = request.url.path.startswith("/api/")
-        as_json = api_call or request.headers.get("accept") == "application/json"
-        token = session_token(request)
-        user = auth.verify_session(token, request.state.session_keys)
+        as_json = request.headers.get("accept") == "application/json"
+        user = current_user(request)
         if not user:
             return JSONResponse({"detail": "unauthorized"}, status_code=401) if as_json else redirect("/login")
-        key = request.headers.get(unlock.HEADER) or ("" if api_call else (await read_form(request)).get(unlock.FIELD, ""))
-        if unlocks.allows(key, token):
+        key = request.headers.get(unlock.HEADER) or (await read_form(request)).get(unlock.FIELD, "")
+        if unlocks.allows(key, session_value(request)):
             return None
         if not as_json:
             return HTMLResponse(views.locked_view(user=user, csrf=csrf_for(request)), status_code=403)
-        message = ("Locked, so nothing was changed. " + ("Make this change on the admin page in a browser, after "
-                   "pressing Unlock there. A script can ask with POST /api/unlock." if api_call else "Press Unlock first."))
+        message = "Locked, so nothing was changed. Press Unlock first."
         return JSONResponse({"detail": message, "error": message, "outcome": "rejected", "locked": True}, status_code=403)
 
     @app.middleware("http")
@@ -155,16 +162,13 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(operator_audit.AppliedAuditError)
     async def _applied_audit_error(request: Request, exc):
-        if request.url.path.startswith("/api/"):
-            return JSONResponse({"detail": str(exc), "action_applied": True,
-                                 "audit_complete": False}, status_code=503)
         return HTMLResponse(f"<p>{views.esc(str(exc))}</p>", status_code=503)
 
     @app.exception_handler(sqlite3.OperationalError)
     async def _operational_error(request: Request, exc: sqlite3.OperationalError):
         # The admin opens short-lived connections; under sustained write contention with the
         # broker one can still exceed the store's busy_timeout. Answer "busy, retry" (a 503,
-        # not an opaque 500) so the operator (or the API client) knows it's transient. A
+        # not an opaque 500) so the operator knows it's transient. A
         # NON-lock OperationalError (a schema/SQL bug) is a real 500: don't mask it as "busy".
         text = str(exc).lower()
         busy = "lock" in text or "busy" in text
@@ -172,8 +176,6 @@ def create_app() -> FastAPI:
             else (500, "Internal database error.")
         log.warning("sqlite OperationalError on %s (%s): %s", request.url.path,
                     "busy" if busy else "fatal", exc)
-        if request.url.path.startswith("/api/"):
-            return JSONResponse({"detail": msg}, status_code=status)
         return HTMLResponse(f"<!doctype html><title>Error</title><h1>{status}</h1><p>{msg}</p>",
                             status_code=status)
 
@@ -249,7 +251,7 @@ def create_app() -> FastAPI:
 
     @app.post("/login")
     async def login(request: Request):
-        ip = api.client_ip(request)
+        ip = request.client.host if request.client else "?"
         wait = guard.retry_after(ip)
         if wait > 0:  # locked out: reject before touching the password (no timing leak)
             resp = HTMLResponse(views.login_view(
@@ -262,7 +264,7 @@ def create_app() -> FastAPI:
         stored = settings.read_password_hash()
         if username != settings.admin_username() or stored is None or not auth.verify_password(password, stored):
             guard.record_failure(ip)
-            api.audit_login_failure(ip, username)
+            audit_login_failure(ip, username)
             return HTMLResponse(views.login_view(error="Invalid username or password"), status_code=401)
         guard.record_success(ip)
         if auth.needs_rehash(stored):
@@ -282,8 +284,8 @@ def create_app() -> FastAPI:
         data = await read_form(request)
         if not csrf_ok(request, data):
             return redirect("/")
-        unlocks.end_session(session_token(request))
-        auth.revoke_session(session_token(request), request.state.session_keys)
+        unlocks.end_session(session_value(request))
+        auth.revoke_session(session_value(request), request.state.session_keys)
         resp = redirect("/login")
         resp.delete_cookie(SESSION_COOKIE)
         return resp
@@ -297,45 +299,40 @@ def create_app() -> FastAPI:
             operations.record_admin_event(store, user, event, details)
 
     @app.post("/unlock")
-    @app.post("/api/unlock")
     async def ask_for_unlock(request: Request):
-        token = session_token(request)
-        user = auth.verify_session(token, request.state.session_keys)
+        user = current_user(request)
         if not user:
             return answer({"detail": "unauthorized"}, 401)
-        if not request.url.path.startswith("/api/") and not csrf_ok(request, await read_form(request)):
+        if not csrf_ok(request, await read_form(request)):
             return answer({"detail": "Reload the page, then press Unlock again."}, 403)
         config = broker_config.load()
         if not config.unlock_needed():
             return answer({"state": "off"})
         try:
-            asked = await run_in_threadpool(unlocks.ask, token, config.build_surface())
+            asked = await run_in_threadpool(unlocks.ask, session_value(request), config.build_surface())
         except unlock.Refused as why:
             return answer({"detail": str(why)}, why.status)
         record(config, user, "unlock_asked", {})
         return answer(asked)
 
     @app.get("/unlock")
-    @app.get("/api/unlock")
     async def look_at_unlock(request: Request):
-        token = session_token(request)
-        user = auth.verify_session(token, request.state.session_keys)
+        user = current_user(request)
         if not user:
             return answer({"detail": "unauthorized"}, 401)
         config = broker_config.load()
         if not config.unlock_needed():
             return answer({"state": "off"})
-        state, event = await run_in_threadpool(unlocks.look, request.headers.get(unlock.HEADER, ""), token,
-                                               config.build_surface())
+        state, event = await run_in_threadpool(unlocks.look, request.headers.get(unlock.HEADER, ""),
+                                               session_value(request), config.build_surface())
         if event:
             record(config, user, *event)
         return answer(state)
 
     @app.delete("/unlock")
-    @app.delete("/api/unlock")
     async def end_unlock(request: Request):
         # Needs no CSRF token: only whoever holds the key can end it, and another site can't send the header.
-        ended = unlocks.end(request.headers.get(unlock.HEADER, ""), session_token(request))
+        ended = unlocks.end(request.headers.get(unlock.HEADER, ""), session_value(request))
         surface = broker_config.load().build_surface()
         if ended and not ended.approved and surface:
             await run_in_threadpool(surface.cancel, ended.ref)
@@ -413,7 +410,7 @@ def create_app() -> FastAPI:
                 error="Invalid CSRF token."))
         try:
             current = broker_config.load()
-            updated = _config_from_form(data, current)
+            updated = broker_config.merge_update(current, data)
             broker_config.validate_nod_url(updated.nod_url)  # SSRF guard (carries the nod token)
         except ValueError as exc:
             return HTMLResponse(views.config_view(
@@ -996,9 +993,6 @@ def create_app() -> FastAPI:
                 "venv": result["venv"], "units": result["units"]})
         return toolstack_page(request, user, result=result)
 
-    # JSON operator API (bearer-token auth) for native / automation clients: same ops,
-    # JSON face. See admin/api.py (T-029).
-    api.add_api_routes(app, guard, unlocks)
     return app
 
 
@@ -1029,7 +1023,3 @@ def _parse_openapi_text(raw: str) -> dict:
     if not isinstance(spec, dict):
         raise ValueError("the spec must be a JSON or YAML object")
     return spec
-
-
-def _config_from_form(data: dict, current) -> "broker_config.BrokerRunConfig":
-    return broker_config.merge_update(current, data)

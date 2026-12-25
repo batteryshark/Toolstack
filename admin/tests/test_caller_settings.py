@@ -7,26 +7,34 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from admin.tests import test_api
+from admin.tests import test_app
 from broker import operations, policy
 from broker.store import Store
 
 
+URL = "/callers/writer-demo/settings"
+
+
 class CallerSettingsTests(unittest.TestCase):
-    setUp = test_api.JsonApi.setUp
-    _restore_env = test_api.JsonApi._restore_env
-    _auth = test_api.JsonApi._auth
-    _token = test_api.JsonApi._token
+    setUp = test_app.AdminApp.setUp
+    _restore_env = test_app.AdminApp._restore_env
+    _login = test_app.AdminApp._login
 
     def seed(self, before=None):
-        self.headers = self._auth()
+        self._login()
         with closing(Store(self.db_path)) as store:
             caller = store.add_caller("writer-demo")
             store.set_policy(caller, before or {"tools": {"echo": {"say": "review"}}})
-        self.url = "/api/callers/writer-demo/settings"
-        state = self.client.get(self.url, headers=self.headers)
+        return self.load()
+
+    def load(self):
+        state = self.client.get(URL, headers={"Accept": "application/json"})
         self.assertEqual(state.status_code, 200, state.text)
+        self.csrf = state.json()["csrf"]
         return state.json()
+
+    def save(self, draft):
+        return self.client.post(URL, data={"_csrf": self.csrf, "settings_json": json.dumps(draft)})
 
     def edit(self, state):
         return {"revision": state["revision"], "enabled": [t for t in state["enabled"] if t in state["catalog"]],
@@ -39,18 +47,18 @@ class CallerSettingsTests(unittest.TestCase):
         draft = self.edit(state)
         draft["tools"]["echo"]["say"] = "allow"
         draft["disabled_functions"]["echo"] = ["say"]
-        response = self.client.put(self.url, headers=self.headers, json=draft)
+        response = self.save(draft)
         self.assertEqual(response.status_code, 200, response.text)
         after = response.json()["policy"]
         self.assertEqual(after["tools"]["echo"]["say"], "allow")
         self.assertEqual(policy.decide(after, "echo", "say"), "deny")
-        state = self.client.get(self.url, headers=self.headers).json()
+        state = self.load()
         draft = self.edit(state)
-        response = self.client.put(self.url, headers=self.headers, json=draft)
+        response = self.save(draft)
         self.assertEqual(policy.decide(response.json()["policy"], "echo", "say"), "allow")
-        state = self.client.get(self.url, headers=self.headers).json()
+        state = self.load()
         draft = self.edit(state); draft["enabled"] = []
-        after = self.client.put(self.url, headers=self.headers, json=draft).json()["policy"]
+        after = self.save(draft).json()["policy"]
         self.assertEqual(policy.decide(after, "echo", "say"), "deny")
         self.assertEqual(after["tools"]["echo"]["say"], "allow")
         self.assertEqual(operations.enabled_tools(after), [])
@@ -60,7 +68,7 @@ class CallerSettingsTests(unittest.TestCase):
         with closing(Store(self.db_path)) as store:
             operations.set_policy(store, "writer-demo", ["echo.say"], [], "other")
             count = len(store.recent_audit(500))
-        response = self.client.put(self.url, headers=self.headers, json=draft)
+        response = self.save(draft)
         self.assertEqual(response.status_code, 409)
         with closing(Store(self.db_path)) as store:
             self.assertEqual(len(store.recent_audit(500)), count)
@@ -70,7 +78,7 @@ class CallerSettingsTests(unittest.TestCase):
         state = self.seed({"enabled": ["echo", "offline"], "tools": {"echo": {"say": "review", "retired": "allow"}, "offline": {"op": "review"}},
                            "disabled_functions": {"echo": ["retired"], "offline": ["gone"]}, "future": {"keep": True}})
         draft = self.edit(state); draft["tools"]["echo"]["say"] = "deny"
-        after = self.client.put(self.url, headers=self.headers, json=draft).json()["policy"]
+        after = self.save(draft).json()["policy"]
         self.assertEqual(after["enabled"], ["echo", "offline"])
         self.assertEqual(after["tools"]["echo"]["retired"], "allow")
         self.assertEqual(after["tools"]["offline"], {"op": "review"})
@@ -82,20 +90,21 @@ class CallerSettingsTests(unittest.TestCase):
         for field, value in (("enabled", ["unknown"]), ("enabled", "echo"), ("tools", {"echo": {"say": "permit"}}),
                              ("tools", {}), ("disabled_functions", {"echo": ["gone"]}), ("disabled_functions", [])):
             draft = copy.deepcopy(good); draft[field] = value
-            response = self.client.put(self.url, headers=self.headers, json=draft)
+            response = self.save(draft)
             self.assertIn(response.status_code, (400, 409), response.text)
-            self.assertEqual(self.client.get(self.url, headers=self.headers).json()["revision"], state["revision"])
+            self.assertEqual(self.load()["revision"], state["revision"])
 
     def test_catalog_change_blocks_old_draft(self):
         state = self.seed(); draft = self.edit(state)
         path = Path(self.tmp, "tools/echo/toolyard.toml")
         path.write_text(path.read_text() + '\n[[operations]]\nname="new_op"\nrisk="read"\ndescription="new"\n')
-        self.assertEqual(self.client.put(self.url, headers=self.headers, json=draft).status_code, 409)
+        self.assertEqual(self.save(draft).status_code, 409)
 
     def test_revoked_caller_cannot_save(self):
         state = self.seed(); draft = self.edit(state)
         with closing(Store(self.db_path)) as store: store.revoke_caller("writer-demo")
-        self.assertEqual(self.client.put(self.url, headers=self.headers, json=draft).status_code, 404)
+        response = self.save(draft)
+        self.assertEqual((response.status_code, response.json()["outcome"]), (400, "rejected"))
 
     def test_database_compare_and_swap_closes_the_read_write_race(self):
         self.seed()
@@ -128,7 +137,7 @@ class CallerSettingsTests(unittest.TestCase):
             request = store.create_request("fake-approval", caller, "echo", "say", "pending_approval")
             store.create_approval(request, "fake-card", time.time() + 300)
         draft["tools"]["echo"]["say"] = "allow"
-        self.assertEqual(self.client.put(self.url, headers=self.headers, json=draft).status_code, 200)
+        self.assertEqual(self.save(draft).status_code, 200)
         with closing(Store(self.db_path)) as store:
             self.assertEqual(store.policy_for(caller)["tools"]["echo"]["say"], "allow")
             self.assertEqual(store.request(request)["status"], "denied")
@@ -144,18 +153,15 @@ class CallerSettingsTests(unittest.TestCase):
             operations.set_enabled_tools(store, "writer-demo", [], "operator")
             self.assertEqual(store.policy_for(caller)["enabled"], [])
 
-    def test_web_settings_uses_cookie_csrf_not_bearer_authority(self):
-        self.seed()
-        url = "/callers/writer-demo/settings"
-        self.assertEqual(self.client.get(url, headers=self.headers, follow_redirects=False).status_code, 303)
-        self.assertEqual(self.client.post(url, headers=self.headers, data={}).status_code, 401)
-        self.client.post("/login", data={"username": "admin", "password": test_api.PASSWORD})
-        state = self.client.get(url, headers={"Accept": "application/json"}).json()
-        draft = self.edit(state)
-        self.assertNotIn("csrf", self.client.get(self.url, headers=self.headers).json())
-        self.assertEqual(self.client.post(url, data={"settings_json": json.dumps(draft)}).status_code, 403)
-        response = self.client.post(url, data={"_csrf": state["csrf"], "settings_json": json.dumps(draft)})
-        self.assertEqual(response.status_code, 200, response.text)
+    def test_needs_a_session_and_its_csrf_token(self):
+        draft = self.edit(self.seed())
+        self.assertEqual(self.client.post(URL, data={"settings_json": json.dumps(draft)}).status_code, 403)
+        session = dict(self.client.cookies)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get(URL, follow_redirects=False).status_code, 303)
+        self.assertEqual(self.save(draft).status_code, 401)
+        self.client.cookies.update(session)
+        self.assertEqual(self.save(draft).status_code, 200)
 
     def test_30_tools_by_20_functions_commit_together(self):
         for index in range(30):
@@ -171,7 +177,7 @@ class CallerSettingsTests(unittest.TestCase):
         for tool in draft["tools"]:
             draft["tools"][tool]["fn01"] = "review"
             draft["disabled_functions"][tool] = ["fn02"]
-        result = self.client.put(self.url, headers=self.headers, json=draft)
+        result = self.save(draft)
         self.assertEqual(result.status_code, 200, result.text)
         after = result.json()["policy"]
         for tool in state["catalog"]:

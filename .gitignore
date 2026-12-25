@@ -14,10 +14,6 @@ secrets.toml
 deploy/docker/.env
 deploy/docker/data/
 
-# Swift / SwiftPM build artifacts (macapp/, the native operator app)
-.build/
-.swiftpm/
-
 # Per-tool client skills ship with each tool, not with this repo. The generic
 # client skill at client/SKILL.md is tracked.
 client/skills/
@@ -27,6 +23,5 @@ tools/*/logs/
 
 # Generated test and render output.
 admin/tests/evidence/
-macapp/evidence/
 docs/ui-directions/evidence/
 tests/release/evidence/

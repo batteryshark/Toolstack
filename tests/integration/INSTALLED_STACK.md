@@ -53,7 +53,7 @@ keychain, trusted Nod, deployment installer, or production edits are involved.
 Runtime sequence has a 240-second alarm and a separate 30-second cleanup alarm.
 HTTP reads have finite timeouts and 1 MiB bounds. Fixture card/effect counts are
 bounded. Cleanup uses exact PID birth plus boot checks, never process patterns;
-unknown identity refuses signals. Admin API stops broker first, with an exact-PID
+unknown identity refuses signals. The admin stops the broker first, with an exact-PID
 fallback. Runner owns its tool cleanup (including its internal partial-start path).
 Popen children are waited/reaped. Final PASS requires completed checks, positively
 absent recorded PIDs and closed selected listeners. Any uncertain cleanup fails.

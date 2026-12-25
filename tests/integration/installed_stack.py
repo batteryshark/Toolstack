@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import uuid
@@ -18,6 +19,7 @@ import time
 import shlex
 import urllib.request
 import urllib.error
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from dataclasses import asdict
 
@@ -141,6 +143,39 @@ def api(base, path, token='', body=None, key=None):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         raise BoundaryError('redirect refused')
+
+
+class OwnRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).netloc != req.host:
+            raise BoundaryError('redirect to another host refused')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class Page:
+    """The admin page as a signed-in browser uses it: session cookie, forms and their CSRF token."""
+
+    def __init__(self, base, password):
+        if not base.startswith('http://127.0.0.1:'):
+            raise BoundaryError('nonloopback HTTP refused')
+        self.base = base
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), OwnRedirect(),
+                                                  urllib.request.HTTPCookieProcessor())
+        self.send('/login', {'username': 'admin', 'password': password})
+
+    def send(self, path, fields=None, accept='text/html'):
+        request = urllib.request.Request(self.base + path, headers={'Accept': accept},
+            data=None if fields is None else urllib.parse.urlencode(fields).encode())
+        with self.opener.open(request, timeout=30) as response:
+            data = response.read(MAX_BODY + 1)
+        if len(data) > MAX_BODY:
+            raise BoundaryError('oversize response')
+        return data.decode()
+
+    def press(self, path, **fields):
+        csrf = re.search('name="_csrf" value="([^"]+)"', self.send('/')).group(1)
+        if "<div class='error'>" in self.send(path, {'_csrf': csrf, **fields}):
+            raise BoundaryError('the page refused ' + path)
 
 
 def ready(fn, seconds=12):
@@ -349,7 +384,7 @@ def acceptance(root, origins, wheel):
     from broker.store import Store
     from broker.identity import hash_token
     from broker.nod_signature import devices_file, save_devices
-    from admin import auth, settings, broker_config
+    from admin import auth, settings, broker_config, supervisor
 
     evidence = {'outcome': 'FAIL', 'phase': 'setup', 'wheel_sha256_parent_attestation': wheel,
                 'installed_origins': origins, 'checks': [], 'processes': [], 'ports': {}, 'cleanup': []}
@@ -357,7 +392,7 @@ def acceptance(root, origins, wheel):
     running = None
     supervised = None
     admin = None
-    operator = None
+    page = None
     intent = None
     retain_admin = False
     runner = ProcessRunner()
@@ -425,8 +460,8 @@ def acceptance(root, origins, wheel):
     def broker_stop():
         nonlocal supervised, intent
         if supervised is not None:
-            check('broker identity before API stop', may_signal(supervised['pid'], supervised['identity'], supervised['boot'], _process_identity(supervised['pid']), _boot_id()))
-            stop_once(lambda: api(admin_url, '/api/broker/stop', operator, {}),
+            check('broker identity before stop', may_signal(supervised['pid'], supervised['identity'], supervised['boot'], _process_identity(supervised['pid']), _boot_id()))
+            stop_once(lambda: page.press('/broker/stop') or supervisor.status(),
                       lambda: absent(supervised['pid']),
                       lambda: private_json(root / ('broker-stop-' + str(len(records)) + '.json'), {'absent': True}))
             check('broker stopped and reaped', True)
@@ -440,14 +475,13 @@ def acceptance(root, origins, wheel):
         intent = {'port': bp, 'admin': dict(admin[0]), 'state_path': str(state_path)}
         result = start_once(intent,
             lambda value: private_json(root / ('broker-intent-' + str(len(records)) + '.json'), value),
-            lambda: api(admin_url, '/api/broker/start', operator, {}))
+            lambda: page.press('/broker/start') or supervisor.status())
         supervised = record('admin-owned-broker', result['pid'])
         check('broker healthy', result['healthy'])
 
     def admin_start(label):
         child = start(label, [sys.executable, '-I', '-m', 'admin', 'serve', '--port', str(ap)], runner_env)
-        token = ready(lambda: api(admin_url, '/api/login', body={'password': password}).get('token'))
-        return child, token
+        return child, ready(lambda: Page(admin_url, password))
 
     old_handlers = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT)}
     signal.alarm(RUN_BUDGET_SECONDS)
@@ -509,16 +543,16 @@ def acceptance(root, origins, wheel):
         policy = {'tools': {'slice': {'check': 'review', 'blocked': 'deny'}}}
         store.set_policy(caller, policy)
         store.close()
-        save_devices(devices_file(db), [nod_ready['device']])
         (root / 'tools').mkdir()
         password = 'FAKE-' + uuid.uuid4().hex
         settings.write_password_hash(auth.hash_password(password))
         settings.rotate_session_key()
         broker_config.save(broker_config.BrokerRunConfig(port=bp, db_path=db, tools_root=str(root / 'tools'),
             tool_dirs=[str(toolpath)], nod_url=nod_url, nod_token=issuer, nod_channel='slice', rate_limit=0))
-        admin, operator = admin_start('admin')
-        saved = api(admin_url, '/api/config', operator, {'approval_ttl': 420})
-        check('config save preserves external tools', saved['tool_dirs'] == [str(toolpath)])
+        admin, page = admin_start('admin')
+        page.press('/config', approval_ttl='420')
+        check('config save preserves external tools', broker_config.load().tool_dirs == [str(toolpath)])
+        save_devices(devices_file(db), [nod_ready['device']])   # from here on the page needs an unlock for changes
         broker_start()
         evidence['phase'] = 'review'
         private, reason = ('FAKE-private-' + uuid.uuid4().hex for _ in range(2))
@@ -548,11 +582,11 @@ def acceptance(root, origins, wheel):
         broker_stop()
         stop(*admin)
         evidence['phase'] = 'restart'
-        admin, operator = admin_start('admin-restart')
-        persisted = api(admin_url, '/api/config', operator)
-        check('admin config recovered', persisted['approval_ttl'] == 420 and persisted['tool_dirs'] == [str(toolpath)])
+        admin, page = admin_start('admin-restart')
+        check('admin config recovered', "name='approval_ttl' type='text' value='420'" in page.send('/config'))
+        check('external tool recovered', '/toolyard/tools/slice/stop' in page.send('/tools'))
         check('live tool recovered', runner.is_alive(running))
-        check('policy recovered', api(admin_url, '/api/callers/fake-agent/policy', operator)['policy'] == policy)
+        check('policy recovered', json.loads(page.send('/callers/fake-agent/settings', accept='application/json'))['policy'] == policy)
         broker_start()
         retry = call()
         check('token and completed receipt recovered', retry['reused'] and retry['request_id'] == request_id and retry['result'] == result['result'])

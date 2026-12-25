@@ -12,14 +12,13 @@ notes={
  ('recover',1):('Target-specific restart consent','Named Restart beside Cancel','Stop/start consequence; no request replay','Target and consequence before commit','One confirmation','Cancel returns to same failed tool'),
  ('recover',2):('Reconcile lost response','Refresh state beside Unknown outcome','Connection lost; outcome unknown','Unknown does not mean safe retry','Refresh rather than blind restart','Retain last observation and target')}
 out=['# Revision 02 — per-view Norman walkthrough',
- 'All 81 views are recorded below. These are source-design counts, not observed usability. Pictured SVG controls do not execute product actions. One primary activation advances each populated fixture; add-folder requires an additional field entry from blank. Full proposed paths remain grant 6, add/start/register 7, recover 5, including navigation and final verification not all depicted. Reading, waits, retries and login are excluded. No speed or reduction claim.',
+ 'All 27 views are recorded below. These are source-design counts, not observed usability. Pictured SVG controls do not execute product actions. One primary activation advances each populated fixture; add-folder requires an additional field entry from blank. Full proposed paths remain grant 6, add/start/register 7, recover 5, including navigation and final verification not all depicted. Reading, waits, retries and login are excluded. No speed or reduction claim.',
  'Q1 earned place; Q2 findable signifier; Q3 source-counted task cost and primary; Q4 visible state; Q5 first use / hundredth use / interruption. Interruption behavior is a design requirement, not persistence evidence.',
- 'A entry: familiar top navigation / native tabs. B entry: persistent collection selection / native source list. C entry: task-stage rail / native source list. Shell content is the web composition. No independent shell policy model.']
+ 'A entry: familiar top navigation. B entry: persistent collection selection. C entry: task-stage rail.']
 for d in DIRECTIONS:
- for s in ('web','shell','mac'):
-  for f in FLOWS:
-   for n in range(3):
-    key=f'{d}-{s}-{f}-{n}';earned,find,state,first,hundred,interrupt=notes[f,n]
+ for f in FLOWS:
+  for n in range(3):
+    key=f'{d}-web-{f}-{n}';earned,find,state,first,hundred,interrupt=notes[f,n]
     out += [f'## {key}',f'- Q1: {earned}.',f'- Q2: {find}.',f'- Q3: **{PRIMARY[f,n]}** — 1 primary activation from this populated frame'+('; 2 including path entry from blank.' if (f,n)==('add',0) else '.'),f'- Q4: {state}.',f'- Q5: First: {first}. Hundredth: {hundred}. Interruption: {interrupt}.']
 (ROOT/'walkthrough.md').write_text('\n\n'.join(out)+'\n')
-print('81 explicit per-view Norman records written')
+print('27 explicit per-view Norman records written')

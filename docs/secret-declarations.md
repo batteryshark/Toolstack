@@ -11,8 +11,7 @@ update banner warns when they differ. Review and save an explicit Edit to adopt
 changes; upstream declarations never become grants merely by updating code.
 
 Authoring and import reject a nonempty secret `item` different from the tool id
-unless the operator checks the explicit confirmation. JSON clients send
-`confirm_secret_items: true` alongside the request, outside the manifest.
+unless the operator checks the explicit confirmation.
 An empty item retains the default of the tool id.
 
 Each process Start records declarations and the SHA-256 manifest digest in

@@ -7,20 +7,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from admin import broker_config, manifest_files, secret_values, tool_sources
-from admin.server import _config_from_form
+from admin import broker_config, manifest_files, tool_sources
 from admin.sps_watchdog import SPSWatchdog
 from admin.sps_watchdog import recover_with_runner
 
 
 class ConfigMerge(unittest.TestCase):
-    def test_html_and_json_share_preserving_merge(self):
+    def test_what_the_form_leaves_out_or_blank_is_kept(self):
         current = broker_config.BrokerRunConfig(tool_dirs=["/fake/external"], nod_token="fake")
-        for merge in (_config_from_form, broker_config.merge_update):
-            result = merge({"port": "9000", "nod_token": ""}, current) if merge is _config_from_form else merge(current, {"port": "9000", "nod_token": ""})
-            self.assertEqual(result.tool_dirs, current.tool_dirs)
-            self.assertEqual(result.nod_token, "fake")
-            self.assertEqual(result.port, 9000)
+        result = broker_config.merge_update(current, {"port": "9000", "nod_token": ""})
+        self.assertEqual(result.tool_dirs, current.tool_dirs)
+        self.assertEqual(result.nod_token, "fake")
+        self.assertEqual(result.port, 9000)
 
     def test_invalid_input_is_not_silently_saved(self):
         for data in ({"port": True}, {"port": 2.5}, {"port": "oops"},
@@ -28,9 +26,6 @@ class ConfigMerge(unittest.TestCase):
                      {"nod_url": None}, {"nod_url": "http://example.com"}):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 broker_config.merge_update(broker_config.BrokerRunConfig(), data)
-
-    def test_secret_inspection_is_unknown(self):
-        self.assertIsNone(secret_values.provisioned_fields("fake", ["FAKE"]))
 
 
 class Recovery(unittest.TestCase):

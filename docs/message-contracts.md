@@ -95,14 +95,14 @@ registrations; runner recovery must restore current authority. Cached values sur
 revocation. No broker workload procurement does not mean secrets never reach broker:
 results and same-account file/memory access may expose values.
 
-## Broker ↔ Nod / operator API
+## Broker ↔ Nod / operator
 
 See [adapter](approval-surface-adapter.md): poll-only, exact resolved option IDs,
 persistent installation namespace, private reason, full-action/generation binding,
 redirect refusal. An approval needs a trusted device's signature.
 
-Admin `/api/*` uses an operator session bearer from `/api/login`, distinct from
-caller tokens. HTML uses session cookie plus CSRF. Shared broker.operations owns
+The admin page uses a session cookie plus CSRF, distinct from caller tokens.
+Shared broker.operations owns
 mutations/audit. Admin accesses SQLite directly; it is broader authority than agents.
 
 Audit families cover gateway/identity/registry/policy/request/approval/runtime/admin.

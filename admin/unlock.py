@@ -34,16 +34,11 @@ FIELD = "_unlock"
 OPEN = frozenset(
     [("GET", path) for path in (
         "/login", "/", "/config", "/callers/{name}/settings", "/callers/{name}/policy", "/callers/{name}/tools",
-        "/tools", "/tools/new", "/tools/add", "/tools/{tool_id}/edit", "/toolstack", "/unlock",
-        "/api/broker", "/api/callers", "/api/callers/{name}/settings", "/api/callers/{name}/policy", "/api/audit",
-        "/api/tools", "/api/tools/{tool_id}/secrets", "/api/catalog", "/api/config", "/api/secret-backend",
-        "/api/unlock")]
+        "/tools", "/tools/new", "/tools/add", "/tools/{tool_id}/edit", "/toolstack", "/unlock")]
     + [("POST", path) for path in (
         "/login", "/logout", "/unlock", "/broker/{action}", "/toolyard/tools/{tool_id}/{action}",   # start, stop, restart
-        "/callers/revoke", "/tokens/revoke", "/toolstack/check",
-        "/api/login", "/api/logout", "/api/unlock", "/api/broker/{action}", "/api/tools/{tool_id}/{action}",
-        "/api/callers/{name}/revoke", "/api/tokens/revoke")]
-    + [("DELETE", "/unlock"), ("DELETE", "/api/unlock")])
+        "/callers/revoke", "/tokens/revoke", "/toolstack/check")]
+    + [("DELETE", "/unlock")])
 
 
 def is_open(app, scope) -> bool:

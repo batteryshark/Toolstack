@@ -36,7 +36,7 @@ def tool_added(config, tool, user):
 
 
 def clear_audit(config, user):
-    # Both authenticated adapters require administrator authority. Deletion is
+    # The route requires administrator authority. Deletion is
     # intentional, not a security erasure or independent evidence guarantee.
     with open_store(config) as store:
         store.clear_audit()

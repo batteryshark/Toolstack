@@ -7,8 +7,7 @@ slip under the per-IP limit. A blocked attempt is rejected *before* the password
 checked, so it neither leaks timing nor extends the lockout.
 
 State is process-local and lost on restart, which is acceptable since a restart is not
-something the unauthenticated login surface can trigger. Shared by the HTML ``/login``
-and the JSON ``/api/login`` so the two can't be played off against each other.
+something the unauthenticated login surface can trigger.
 
 The per-IP key is the direct peer (``request.client.host``); behind a shared reverse
 proxy or a TLS tunnel that terminates locally, every client collapses into one bucket,
