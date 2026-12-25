@@ -62,6 +62,9 @@ database, read at every use, so no restart is needed. The code is not on the car
 who gets the card can't have their own device trusted by answering first. While a device is being
 trusted, and only then, the Nod server's word is taken for which key is that device's.
 
+The first trusted device also turns on the admin page's [unlock](../admin/README.md#the-unlock): changes there
+then need a card approved on a trusted device.
+
 Schema3 caller-scoped idempotency uses a separate private payload digest excluding
 generation/approval nonce. Matching retries return the old receipt, never open/poll
 Nod or execute a changed operation. Historical reads under a live current allow OR

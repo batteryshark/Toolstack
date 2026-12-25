@@ -389,13 +389,6 @@ class AdminApp(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(tomllib.loads(copied.read_text())["operations"]), 2)
 
-        # TOOLSTACK_PANEL_UPDATES=off: no Update button, and the tool and Toolstack updates refuse
-        with mock.patch.dict(os.environ, {"TOOLSTACK_PANEL_UPDATES": "off"}):
-            self.assertNotIn("/tools/weather/update-source", self.client.get("/tools").text)
-            for path in ("/tools/weather/update-source", "/toolstack/check", "/toolstack/update"):
-                r = self.client.post(path, data={"_csrf": csrf, "commit": "0" * 40})
-                self.assertIn("TOOLSTACK_PANEL_UPDATES=off", r.text)
-
     def test_an_added_tool_starts_without_an_earlier_ones_permissions(self):
         # The earlier tool's folder was deleted by hand, so nothing cleared its permissions then.
         self._login()

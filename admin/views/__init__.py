@@ -10,7 +10,7 @@ wraps them in responses.
 
 Split by screen: :mod:`layout` (page shell + esc/CSRF), :mod:`components` (shared
 fragments), :mod:`assets` (CSS/JS), and one module per screen (:mod:`login`,
-:mod:`dashboard`, :mod:`config`, :mod:`tools`, :mod:`toolstack`, :mod:`callers`). This module re-exports
+:mod:`dashboard`, :mod:`config`, :mod:`tools`, :mod:`toolstack`, :mod:`callers`, :mod:`unlock`). This module re-exports
 the public surface, so callers keep importing ``views.<name>`` unchanged.
 """
 
@@ -20,13 +20,16 @@ from .dashboard import dashboard_view, token_reveal_banner
 from .layout import esc, page
 from .login import login_view
 from .tools import tool_add_view, tool_editor_view, tools_view
-from .toolstack import toolstack_view
+from .toolstack import host_update_view, toolstack_view
+from .unlock import locked_view
 
 __all__ = [
     "caller_tools_view",
     "config_view",
     "dashboard_view",
     "esc",
+    "host_update_view",
+    "locked_view",
     "login_view",
     "page",
     "policy_view",

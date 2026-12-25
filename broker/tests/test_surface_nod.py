@@ -445,6 +445,31 @@ class NodSurfaceHTTP(unittest.TestCase):
         self.assertNotIn("482193", json.dumps(_FakeNod.created["body"]))
         self.assertEqual(load_devices(self.devices), [PHONE.trusted("iphone")])
 
+    def test_an_unlock_counts_only_with_the_pages_code_from_a_trusted_device(self):
+        ref = self.surface.ask_unlock("4821", 600, 300)
+        self.assertIsNone(_FakeNod.last_reject)
+        card = _FakeNod.created["body"]
+        self.assertNotIn("4821", json.dumps(card))
+        self.assertIn("10 minutes", card["summary"])
+        self.assertIn("If not, reject", card["body_markdown"])
+        self.assertEqual([o["label"].split()[0] for o in card["options"]], ["Approve", "Reject"])
+        self.assertTrue(card["expires_at"].endswith(".000Z"))   # as Nod writes it, or the card wouldn't match
+        self.assertIsNone(self.surface.unlocked(ref, "4821"))   # not answered yet
+        for kind, device, typed in (("approve_with_text", PHONE, "0000"), ("approve_with_text", PHONE, None),
+                                    ("approve_with_text", STRANGER, "4821"), ("approve", PHONE, None),
+                                    ("reject", PHONE, None)):
+            _FakeNod.decision = _resolved_view(kind, device=device, text=typed)
+            with self.subTest(kind=kind, typed=typed), self.assertRaises(ValueError):
+                self.surface.unlocked(ref, "4821")
+        _FakeNod.decision = {**_pending_view(), "status": "expired"}
+        with self.assertRaises(ValueError):
+            self.surface.unlocked(ref, "4821")
+        _FakeNod.decision = _resolved_view("approve_with_text", text="4821")
+        self.assertEqual(self.surface.unlocked(ref, "4821"), "phone")
+        save_devices(self.devices, [])
+        with self.assertRaises(NoTrustedDevice):
+            self.surface.ask_unlock("4821", 600, 300)
+
     def test_poll_dismiss_is_not_an_approval(self):
         _FakeNod.decision = _resolved_view("dismiss")
         self.assertEqual(self.surface.poll(self.ref).outcome, approval.PENDING)

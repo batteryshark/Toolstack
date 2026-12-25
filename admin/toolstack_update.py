@@ -5,6 +5,12 @@ The trust model is the tools' own: only the owner merges ``main``, and the panel
 the commit it showed. The panel changes only what its unprivileged service user owns (the checkout
 and its virtualenv). It cannot restart the systemd services or reinstall their unit files, and is
 not given that power: ``install()`` returns the commands the operator has to run instead.
+
+A deployment with an update routine of its own can put it behind the button instead. With
+``TOOLSTACK_UPDATE_REQUEST=/path/to/file`` the panel only empties that file. A root-owned systemd path unit
+notices and runs the routine, which reads nothing from the file, so it can only mean "install what the owner
+merged". The routine writes how it went to ``/path/to/file.result``: ``running``, ``done`` or ``failed`` on the
+first line, then text for the owner.
 """
 
 from __future__ import annotations
@@ -14,6 +20,7 @@ import pwd
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -30,6 +37,33 @@ _PIP_INSTALL = ["install", "--no-cache-dir", "--quiet", ".[admin,vault]",
 _DEPENDENCY_FILES = {"pyproject.toml", "admin/requirements.txt", "admin/requirements-lock.txt"}
 
 RESTART = "sudo systemctl restart toolstack-sps toolstack-admin"
+
+
+_asked_at = None   # when this process last asked the host; the routine's own first restart ends it
+
+
+def by_host() -> Path | None:
+    path = os.environ.get("TOOLSTACK_UPDATE_REQUEST")
+    return Path(path) if path else None
+
+
+def ask_host() -> None:
+    global _asked_at
+    os.close(os.open(by_host(), os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW))
+    _asked_at = time.time()
+
+
+def last_update() -> dict | None:
+    """``{state, text, at}`` of the host's routine: asked, running, done or failed. None before the first one."""
+    try:
+        with open(f"{by_host()}.result", encoding="utf-8", errors="replace") as stream:
+            state, _, text = stream.read(20_000).partition("\n")
+            at = os.fstat(stream.fileno()).st_mtime
+    except OSError:
+        state, text, at = None, "", 0
+    if _asked_at and at < _asked_at:
+        return {"state": "asked", "text": "", "at": _asked_at}
+    return state and {"state": state.strip(), "text": text.strip(), "at": at}
 
 
 def _git(*args: str) -> str:

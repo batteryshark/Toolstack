@@ -6,6 +6,15 @@
   Before, whoever controlled the Nod server could approve anything.
 - **After updating, trust each device once:** `python3 -m admin trust-device iphone`, then type the code
   it prints into the card on that device. Until then an operation under review answers `approval_unavailable`.
+- **The admin page needs an unlock for changes.** Looking, starting, stopping and revoking stay free. For anything
+  else, press **Unlock** and type the page's code into the Nod card; it stays open for 10 minutes. Before, the password
+  or a stolen session was enough. It starts with your first trusted device and can't be switched off.
+  Details: [the unlock](../admin/README.md#the-unlock).
+- **Scripts and the Mac app** that change things through the admin's JSON API are refused without an unlock. The Mac
+  app can't ask for one yet; use the page in a browser.
+- **The Nod address, token and channel** then change only on the host: `python3 -m admin set-nod URL`.
+- **Update Toolstack can start your own update routine** (`TOOLSTACK_UPDATE_REQUEST`, see
+  [deploy](../deploy/README.md#your-own-update-routine)). `TOOLSTACK_PANEL_UPDATES` is gone: remove it.
 - **A tool's own files can't run a program when you add or update it.** So a tool added from a folder no longer
   shows a commit; one added from a Git address still does.
 - **Your note on a card reaches the agent as you wrote it.** Before, version numbers, addresses and long notes were cut.

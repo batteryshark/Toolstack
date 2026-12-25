@@ -9,6 +9,9 @@ comparison before retry. Mutations are scoped, stale responses are suppressed an
 effects are never automatically replayed. Secret provisioning is host-side only;
 obsolete value-provisioning UI is removed and the old API returns 410.
 
+Once a device is trusted, changes need an [unlock](../admin/README.md#the-unlock), which this app can't ask for yet. It
+can still look, start, stop and revoke; make changes on the admin page in a browser.
+
 ## Layout
 
 - **`ToolstackKit`**, the testable core (Foundation only, no SwiftUI): `ApiClient` (an actor),

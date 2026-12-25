@@ -111,12 +111,26 @@ class BrokerRunConfig:
         return NodSurface(self.nod_url, self.nod_token, channel=self.nod_channel or "default",
                           devices=devices_file(self.db_path))
 
+    def unlock_needed(self) -> bool:
+        """Whether changing things needs an unlock (unlock.py): from the first trusted device on, for good.
+        Forgetting the last device leaves an empty file behind, so that locks the page instead of opening it."""
+        from broker.nod_signature import devices_file
+        try:
+            os.stat(devices_file(self.db_path))
+        except FileNotFoundError:
+            return False
+        return True
+
     def masked(self) -> dict:
         """A dict safe to render in the browser: the nod token is never echoed,
         only its presence ('set' / 'not set')."""
         data = asdict(self)
         data["nod_token"] = "set" if self.nod_token else "not set"
         return data
+
+
+NOD_SETTINGS = ("nod_url", "nod_token", "nod_channel")
+SET_NOD = "python3 -m admin set-nod URL"
 
 
 def merge_update(current: BrokerRunConfig, data: dict) -> BrokerRunConfig:
@@ -146,6 +160,8 @@ def merge_update(current: BrokerRunConfig, data: dict) -> BrokerRunConfig:
         value = data[key].strip()
         if value or key not in ("tools_root", "nod_token"):
             values[key] = value
+    if current.unlock_needed() and any(values[key] != getattr(current, key) for key in NOD_SETTINGS):
+        raise ValueError(f"the Nod settings decide who can unlock this page, so they change only on the host: {SET_NOD}")
     validate_nod_url(values["nod_url"])
     return BrokerRunConfig(**values)
 

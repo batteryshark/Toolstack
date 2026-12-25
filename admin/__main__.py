@@ -3,6 +3,7 @@
     python3 -m admin set-password         # set/replace the admin login password
     python3 -m admin rotate-session-key   # new session signing key; sessions survive 12h
     python3 -m admin rotate-session-key --hard   # ...and log every session out now
+    python3 -m admin set-nod URL          # the Nod server that delivers approvals; asks for the token
     python3 -m admin trust-device iphone  # accept approvals signed by that device
     python3 -m admin trusted-devices      # list them
     python3 -m admin forget-device iphone # stop accepting them
@@ -46,11 +47,26 @@ def _rotate_session_key(args) -> None:
                                      if grace else "every session must log in again."))
 
 
+def _set_nod(args) -> None:
+    from dataclasses import replace
+    from . import broker_config, operator_audit
+    current = broker_config.load()
+    try:
+        broker_config.validate_nod_url(args.url)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+    token = getpass.getpass("Nod issuer token (empty keeps the current one): ").strip()
+    updated = replace(current, nod_url=args.url, nod_token=token or current.nod_token,
+                      nod_channel=current.nod_channel if args.channel is None else args.channel)
+    operator_audit.save_config(current, updated, "host")
+    print("Nod settings saved. Restart the broker to use them.")
+
+
 def _surface():
     from . import broker_config
     surface = broker_config.load().build_surface()
     if surface is None:
-        raise SystemExit("set the Nod URL and token in the admin panel first")
+        raise SystemExit("set the Nod URL and token first: python3 -m admin set-nod URL")
     return surface
 
 
@@ -81,6 +97,8 @@ def _forget_device(args) -> None:
         raise SystemExit(f"no trusted device is called {args.name}")
     nod_signature.save_devices(path, kept)
     print(f"Approvals from {args.name} no longer count.")
+    if not kept:
+        print("No device is trusted now, so the admin page stays locked until you trust one.")
 
 
 def _device_name(value: str) -> str:
@@ -117,6 +135,11 @@ def main(argv: list[str] | None = None) -> None:
     how.add_argument("--hard", action="store_true",
                      help="log every session out now; also replaces an unreadable session.key")
     p.set_defaults(func=_rotate_session_key)
+
+    p = sub.add_parser("set-nod", help="set the Nod server, its issuer token (asked for) and channel")
+    p.add_argument("url")
+    p.add_argument("--channel", help="the Nod channel's id; without it the current one stays")
+    p.set_defaults(func=_set_nod)
 
     p = sub.add_parser("trust-device", help="accept Nod approvals signed by one device; asks for one on it")
     p.add_argument("name", type=_device_name, help="what to call it; the same name replaces the earlier key")

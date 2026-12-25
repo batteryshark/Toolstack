@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from ..tool_sources import PANEL_UPDATES_OFF, commit_label, panel_updates_off
+import time
+
+from ..tool_sources import commit_label
 from ..toolstack_update import RESTART
 from .components import _alerts
 from .layout import _csrf_field, esc, page
@@ -10,6 +12,26 @@ from .layout import _csrf_field, esc, page
 
 def _commit(c: dict) -> str:
     return f"<code>{esc(commit_label(c))}</code> {esc(c['subject'])}"
+
+
+def host_update_view(*, user, csrf, running, update, error=None) -> str:
+    """The page where the host has its own update routine: ``update`` is ``toolstack_update.last_update()``."""
+    last = ""
+    if update:
+        words = {"asked": "Asked for. It hasn't started yet.", "running": "Updating now. This page may be gone for a moment.",
+                 "done": "The last update worked.", "failed": "The last update failed."}
+        at = time.strftime("%Y-%m-%d %H:%M", time.localtime(update["at"]))
+        kind = {"done": "banner", "failed": "error"}.get(update["state"], "banner waiting")
+        busy = " data-refresh" if update["state"] in ("asked", "running") else ""
+        last = (f"<div class='{kind}' role='status'{busy}><strong>{esc(words.get(update['state'], update['state']))}</strong> "
+                f"<span class='muted'>{at}</span>" + (f"<pre>{esc(update['text'])}</pre>" if update["text"] else "") + "</div>")
+    body = (_alerts(None, error) + "<section><h2>Update Toolstack</h2>"
+            + (f"<p>Running: {_commit(running)}</p>" if running else "") + last
+            + f"<form method='post' action='/toolstack/update' class='inline-form'>{_csrf_field(csrf)}"
+            "<button type='submit' class='primary'>Update</button></form>"
+            "<p class='muted'>Update installs what is merged on main and restarts everything. If something doesn't come "
+            "back up, it returns to the version before.</p></section>")
+    return page("Update Toolstack", body, user=user, csrf=csrf, nav="toolstack")
 
 
 def toolstack_view(*, user, csrf, running, checkout, main=None, result=None, error=None) -> str:
@@ -53,10 +75,6 @@ def toolstack_view(*, user, csrf, running, checkout, main=None, result=None, err
                       f"{_csrf_field(csrf)}<input type='hidden' name='commit' value='{esc(main['commit'])}'>"
                       f"<button type='submit' class='primary'>Update to {esc(main['commit'][:7])}</button></form>")
 
-    if panel_updates_off():
-        body = (_alerts(None, error) + done + "<section><h2>Update Toolstack</h2>" + state
-                + f"<p>{esc(PANEL_UPDATES_OFF)}</p></section>")
-        return page("Update Toolstack", body, user=user, csrf=csrf, nav="toolstack")
     body = (
         _alerts(None, error) + done
         + "<section><h2>Update Toolstack</h2>" + state + found

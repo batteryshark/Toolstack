@@ -32,7 +32,9 @@ admin/.venv/bin/python -m admin serve             # http://127.0.0.1:8780  (--po
 Run it from the repo root, so it can import the broker/toolyard packages and resolve
 a relative tools root. Then sign in and:
 
-1. set the broker **run config** (tools root, nod URL/token, ...) and **Start** the broker;
+1. set the broker **run config** (tools root, nod URL/token, ...) and **Start** the broker, then
+   [trust a device](../docs/approval-surface-adapter.md#trusted-devices): from then on changes need the
+   [unlock](#the-unlock);
 2. create **callers**, copy each one-time token, and edit a caller's **policy**
    (allow / review / deny per operation);
 3. **Manage tools**: **Add tool** writes a `toolyard.toml` from a form (id, entrypoint
@@ -47,6 +49,29 @@ a relative tools root. Then sign in and:
 
 Reach it remotely the way you reach the broker: over a tailnet or SSH tunnel, never
 by binding a public interface.
+
+## The unlock
+
+Signing in lets you look, start, stop, restart and revoke. Everything else needs an unlock: press **Unlock**, then
+approve the card in Nod by typing the code the page shows. The page stays open for changes for 10 minutes, until
+you press **Lock now**, sign out, or the panel restarts.
+
+- **One check in front of every route.** `OPEN` in `unlock.py` lists what is free; a route that isn't on it is locked.
+- **A stolen session cookie isn't enough.** The unlock is a random key only the browser that asked receives. It is
+  kept in that page's `localStorage`, not in a cookie, which other ports of the same host name would get too.
+- **The code is on that page only.** If somebody else asks, you have nothing to type: reject the card.
+- **It counts only from a trusted device,** checked like every other approval.
+- **It has no off switch.** It starts with the first trusted device. Before that, the page works with the password
+  alone and says so, because Nod is set up there. Forgetting the last device keeps the page locked.
+- **The Nod settings and trusted devices change only on the host,** even while unlocked:
+  `python3 -m admin set-nod URL [--channel ID]`, `trust-device`, `forget-device`.
+- **If Nod is down,** the page stays locked. `brokerctl` and the commands above still work on the host.
+
+The JSON API has the same check. `POST /api/unlock` with the bearer token sends the card and returns `key` and
+`code`; `GET /api/unlock` says `waiting`, `unlocked` or `locked`; send the key as `X-Toolstack-Unlock` with it and
+with every change. A locked call answers 403 with `"locked": true`.
+
+It doesn't protect against a program running as the service account, or one that can read your browser's data.
 
 ## Security
 
@@ -71,12 +96,13 @@ by binding a public interface.
 
 ## Modules
 
-- `__main__.py`: `serve` and `set-password`.
+- `__main__.py`: `serve`, `set-password`, `set-nod` and the trusted devices.
 - `server.py`: the FastAPI app: routes, the session + CSRF gate, wiring.
 - `views/`: server-rendered HTML (f-strings + `html.escape`, no template engine),
   split by screen: `layout` (page shell + esc/CSRF), `components` (shared fragments),
   `assets` (CSS/JS), and one module each for `login`, `dashboard`, `config`, `tools`,
   and `callers`. `views/__init__.py` re-exports the public surface.
+- `unlock.py`: what needs an unlock, and who has one.
 - `auth.py`: scrypt password, HMAC session, CSRF tokens (all stdlib).
 - `supervisor.py`: broker process lifecycle (posix_spawn / killpg / `/v1/health`).
 - `broker_config.py`: the `BrokerRunConfig` the broker is started from (→ env).

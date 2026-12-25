@@ -59,6 +59,7 @@ window.ToolstackSettings=(()=>{
    const dialog=node('dialog',null,{class:'caller-settings','aria-label':'Caller settings for '+state.name});
    const shell=node('div',null,{class:'settings-shell'});dialog.append(shell);
    const heading=node('h2','Caller settings · '+state.name);shell.append(heading);
+   shell.append(ToolstackLock.bar());
    const tabs=node('div',null,{class:'settings-tabs',role:'tablist','aria-label':'Caller settings tabs'});shell.append(tabs);
    const filter=node('div',null,{class:'settings-filter'}),search=node('input',null,{type:'search','aria-label':'Search tools and functions',placeholder:'Search tools and functions'});
    search.value=query;filter.append(search);
@@ -170,12 +171,13 @@ window.ToolstackSettings=(()=>{
      if(!removed)a.append(button('Keep my edits on latest',()=>{state=remote;base=latest;draft=merged;draft.enabled.sort();blocked=false;unknown=false;d.close();changed();},{class:'primary'}));
      d.append(a);document.body.append(d);d.onclose=()=>d.remove();d.showModal();stay.focus();
    }
-   async function saveDraft(){if(busy||blocked||unknown||!dirty())return;busy=true;writing=true;persist();render();
-     const body=new URLSearchParams({_csrf:state.csrf,settings_json:JSON.stringify({revision:state.revision,...draft})});
+   async function saveDraft(){if(busy||blocked||unknown||!dirty()||!ToolstackLock.may())return;busy=true;writing=true;persist();render();
+     const body=new URLSearchParams({_csrf:state.csrf,_unlock:ToolstackLock.key(),settings_json:JSON.stringify({revision:state.revision,...draft})});
      try{const {response,data}=await request({method:'POST',body});
        if(response.ok&&data.outcome==='saved'&&data.name===state.name&&data.policy&&same(values({...state,policy:data.policy,enabled:data.policy.enabled}),draft)){
          base=clone(draft);unknown=false;blocked=false;busy=false;writing=false;persist();close();return;
        }
+       if(data.locked){busy=false;writing=false;persist();render();ToolstackLock.look();return;}   // it ran out just now
        blocked=true;if(!(response.status>=400&&response.status<500&&data.outcome==='rejected'))unknown=true;
      }catch(e){blocked=true;unknown=true;}
      busy=false;writing=false;persist();render();compare.focus();

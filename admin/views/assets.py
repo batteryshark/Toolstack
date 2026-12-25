@@ -115,7 +115,7 @@ document.addEventListener('DOMContentLoaded',function(){
       const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),30000);
       try{
         const response=await fetch(form.action,{method:'POST',body,signal:controller.signal});
-        if(!response.ok||new URL(response.url).pathname==='/login')throw Error('No acknowledgement');
+        if(!(response.ok||response.status===403)||new URL(response.url).pathname==='/login')throw Error('No acknowledgement');
         if(response.headers?.get('X-Toolstack-Mutation-Outcome')==='unknown')throw Error('Unknown stage receipt');
         const html=await response.text();
         if(!html.includes('<main>'))throw Error('No acknowledgement');
@@ -540,12 +540,14 @@ _TOOL_EDITOR_JS = """
   if (parseBtn) {
     var parsedSpec = null;
     parseBtn.onclick = function(){
+      if (!ToolstackLock.may()) return;
       var err = document.getElementById('oai-error');
       err.hidden = true;
       var body = new URLSearchParams();
       body.append('spec', document.getElementById('oai-spec').value);
       body.append('_csrf', document.querySelector('input[name=_csrf]').value);
-      fetch('/tools/parse-openapi', {method: 'POST', body: body})
+      body.append('_unlock', ToolstackLock.key());
+      fetch('/tools/parse-openapi', {method: 'POST', body: body, headers: {Accept: 'application/json'}})
         .then(function(r){ return r.json().then(function(j){ return {ok: r.ok, j: j}; }); })
         .then(function(res){
           if (!res.ok) { err.textContent = (res.j && res.j.error) || 'parse failed'; err.hidden = false; return; }

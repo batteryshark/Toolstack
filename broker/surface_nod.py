@@ -286,40 +286,71 @@ class NodSurface:
     def _decision(self, ref):
         return self._call("GET", f"/api/v1/requests/{ref}/decision")
 
+    def _ask_for_code(self, title, summary, shown_by, purpose, **more):
+        """A card that only somebody who sees the code can approve. Everyone on the channel gets it, and the first
+        answer closes it, so an approval alone wouldn't say who gave it."""
+        return self._post({
+            "channel_id": self._channel, "title": title, "summary": summary,
+            "options": [{"id": "approve", "label": "Approve with the code", "kind": "approve_with_text",
+                         "description": f"Type the code {shown_by} shows.", "requires_text": True,
+                         "text_placeholder": f"Code from {shown_by}"}, _OPTIONS[1]],
+            "dedupe_key": f"toolstack-{purpose}:{uuid.uuid4()}", "notification": {"redact": True}, **more})
+
+    def _approval(self, ref):
+        """The approval of such a card, unchecked; None while it's unanswered. Raises Unproven if it won't come."""
+        data = self._decision(_split(ref)[0])
+        decision = data.get("decision")
+        if data.get("status") == "pending":
+            return None
+        if data.get("status") != "resolved" or not isinstance(decision, dict):
+            raise nod_signature.Unproven("nobody approved the card")
+        if (decision.get("option_id"), decision.get("option_kind")) != ("approve", "approve_with_text"):
+            raise nod_signature.Unproven("the card was rejected")
+        return decision
+
+    def _check_code(self, decision, ref, code, devices) -> dict:
+        device = nod_signature.check(decision, *_split(ref), devices)
+        if decision.get("text") != code:   # signed with the rest of the answer
+            raise nod_signature.Unproven("whoever answered didn't type the right code")
+        return device
+
     def trust(self, name: str, code: str, wait: float = 600, every: float = 2) -> dict:
         """Ask for `code`, which only the terminal shows, and trust the device that signs it, in place of an
-        earlier one of that name. Everyone on the channel gets the card, and the first answer closes it, so an
-        approval alone wouldn't say whose device it was. This once, the Nod server's word is taken for which
-        key is the device's."""
-        payload = {
-            "channel_id": self._channel, "title": f"Trust this device: {name}",
-            "summary": "Its approvals will count from then on. Answer only if you just asked for this in a terminal.",
-            "options": [{"id": "approve", "label": "Approve with the code", "kind": "approve_with_text",
-                         "description": "Type the code your terminal shows.", "requires_text": True,
-                         "text_placeholder": "Code from the terminal"}, _OPTIONS[1]],
-            "dedupe_key": f"toolstack-device:{uuid.uuid4()}", "notification": {"redact": True},
-        }
-        ref, digest = _split(self._post(payload))
+        earlier one of that name. This once, the Nod server's word is taken for which key is the device's."""
+        ref = self._ask_for_code(
+            f"Trust this device: {name}",
+            "Its approvals will count from then on. Answer only if you just asked for this in a terminal.",
+            "your terminal", "device")
         deadline = time.monotonic() + wait
-        while True:
-            data = self._decision(ref)
-            decision = data.get("decision")
-            if data.get("status") == "resolved" and isinstance(decision, dict):
-                break
-            if data.get("status") != "pending" or time.monotonic() > deadline:
+        while (decision := self._approval(ref)) is None:
+            if time.monotonic() > deadline:
                 self.cancel(ref)
                 raise nod_signature.Unproven("nobody approved the card")
             time.sleep(every)
-        if (decision.get("option_id"), decision.get("option_kind")) != ("approve", "approve_with_text"):
-            raise nod_signature.Unproven("the card was rejected")
         signature = decision.get("signature") or {}
         device = {"name": name, "user_id": decision.get("actor_user_id"), "device_id": decision.get("actor_device_id"),
                   "key_id": signature.get("key_id"), "public_key": signature.get("public_key")}
-        nod_signature.check(decision, ref, digest, [device])
-        if decision.get("text") != code:   # signed with the rest of the answer
-            raise nod_signature.Unproven("whoever answered didn't type the code from this terminal")
+        self._check_code(decision, ref, code, [device])
         nod_signature.save_devices(self._devices, [d for d in self._trusted() if d["name"] != name] + [device])
         return device
+
+    def ask_unlock(self, code: str, seconds: int, answer_within: int) -> str:
+        """Ask to open the admin page for changes. `code` is on the page that asked and nowhere else."""
+        if not self._trusted():
+            raise NoTrustedDevice("run `python3 -m admin trust-device NAME` first")
+        return self._ask_for_code(
+            "Unlock the Toolstack admin page",
+            f"For {seconds // 60} minutes, that page can change callers, permissions, tokens, settings and tools, and run "
+            "code.",
+            "the admin page", "unlock",
+            body_markdown="**Did you just press Unlock?** Then type the code from that page.\n\n"
+                          "**If not, reject this.** Somebody else is signed in to your admin page.",
+            expires_at=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + answer_within)))
+
+    def unlocked(self, ref: str, code: str) -> str | None:
+        """The name of the trusted device that approved with `code`; None while unanswered, Unproven otherwise."""
+        decision = self._approval(ref)
+        return decision and self._check_code(decision, ref, code, self._trusted())["name"]
 
     def poll(self, ref: str) -> SurfaceState:
         ref, digest = _split(ref)

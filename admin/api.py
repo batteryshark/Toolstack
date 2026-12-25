@@ -4,8 +4,8 @@ The HTML panel and this API share the SAME operations (``broker.operations`` / `
 ``broker_config`` / the store): this is just a JSON face with **bearer-token** auth instead of a
 session cookie + CSRF. ``POST /api/login {password}`` returns the same signed-session value the
 cookie uses; clients send it back as ``Authorization: Bearer <token>`` and a dependency runs
-``auth.verify_session``. No CSRF is needed (a header token is not auto-sent cross-site). Loopback
-only, like the rest of the admin.
+``auth.verify_session``. No CSRF is needed (a header token is not auto-sent cross-site). Changes need
+an unlock here too: ``POST /api/unlock`` (see unlock.py). Loopback only, like the rest of the admin.
 
 Split out of ``server.create_app`` so the JSON surface stays separate from the HTML server.
 Covers the full operator surface: auth, broker status/control, callers/policies/tokens, tools
@@ -68,6 +68,11 @@ def _str_list(value, field: str) -> list[str]:
     return value
 
 
+def bearer(request: Request) -> str:
+    authz = request.headers.get("authorization", "")
+    return authz[7:].strip() if authz[:7].lower() == "bearer " else ""
+
+
 async def _json_object(request: Request) -> dict:
     try:
         body = await request.json()
@@ -78,15 +83,14 @@ async def _json_object(request: Request) -> dict:
     return body
 
 
-def add_api_routes(app: FastAPI, guard) -> None:
+def add_api_routes(app: FastAPI, guard, unlocks) -> None:
     """Register JSON routes. Requests authenticate against the keyring snapshot
     set by the shared middleware.
-    ``guard`` is the shared :class:`loginguard.LoginGuard` so /api/login and /login throttle as one."""
+    ``guard`` is the shared :class:`loginguard.LoginGuard` so /api/login and /login throttle as one.
+    ``unlocks`` is the shared :class:`unlock.Unlocks`; the check itself is server.py's, in front of every route."""
 
     def require_user(request: Request) -> str:
-        authz = request.headers.get("authorization", "")
-        token = authz[7:].strip() if authz[:7].lower() == "bearer " else ""
-        user = auth.verify_session(token, request.state.session_keys)
+        user = auth.verify_session(bearer(request), request.state.session_keys)
         if not user:
             raise HTTPException(status_code=401, detail="unauthorized")
         return user
@@ -115,7 +119,8 @@ def add_api_routes(app: FastAPI, guard) -> None:
 
     @app.post("/api/logout")
     async def api_logout(request: Request, user: str = Depends(require_user)):
-        auth.revoke_session(request.headers["authorization"][7:].strip(), request.state.session_keys)
+        unlocks.end_session(bearer(request))
+        auth.revoke_session(bearer(request), request.state.session_keys)
         return {"ok": True}
 
     @app.get("/api/broker")
