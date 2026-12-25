@@ -51,15 +51,16 @@ So whoever runs the Nod server can lose or delay an answer, but can't make one u
 The operator trusts each device once, on the broker's host, as the admin's service account:
 
 ```sh
-python3 -m admin trust-device iphone    # approve the card it sends, on that device
+python3 -m admin trust-device iphone    # type the code it prints into the card, on that device
 python3 -m admin trusted-devices
 python3 -m admin forget-device iphone
 ```
 
 Do it again, under the same name, after pairing a device with Nod again: it has a new key. Forget
 a lost device here as well as in Nod. The keys are in `nod-devices.json` beside the broker's
-database, read at every use, so no restart is needed. While a device is being trusted, and only
-then, the Nod server's word is taken for which key is that device's.
+database, read at every use, so no restart is needed. The code is not on the card, so somebody else
+who gets the card can't have their own device trusted by answering first. While a device is being
+trusted, and only then, the Nod server's word is taken for which key is that device's.
 
 Schema3 caller-scoped idempotency uses a separate private payload digest excluding
 generation/approval nonce. Matching retries return the old receipt, never open/poll

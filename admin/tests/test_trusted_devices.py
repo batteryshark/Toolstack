@@ -46,17 +46,19 @@ class TrustedDevices(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.run_cli("trust-device", "my\nphone")
 
-    def test_the_code_shown_is_the_code_on_the_card(self):
+    def test_the_terminal_shows_the_code_to_type_and_who_is_trusted_now(self):
         asked = {}
 
         class Surface:
             def trust(self, name, code):
                 asked.update(name=name, code=code)
+                return device(name)
 
         with patch.object(admin_cli, "_surface", Surface):
             said = self.run_cli("trust-device", "iphone")
-        self.assertRegex(asked["code"], r"^[0-9]{4}$")
+        self.assertRegex(asked["code"], r"^[0-9]{6}$")
         self.assertIn(asked["code"], said)
+        self.assertIn("user owner, device id-iphone", said)
         Surface.trust = lambda *_: (_ for _ in ()).throw(Unproven("the card was rejected"))
         with patch.object(admin_cli, "_surface", Surface), self.assertRaisesRegex(SystemExit, "not trusted: the card was rejected"):
             self.run_cli("trust-device", "iphone")

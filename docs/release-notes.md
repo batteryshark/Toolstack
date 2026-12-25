@@ -4,8 +4,8 @@
 
 - **An approval counts only if a device you trust signed it**, over the exact card Toolstack asked for.
   Before, whoever controlled the Nod server could approve anything.
-- **After updating, trust each device once:** `python3 -m admin trust-device iphone`, then approve the card
-  on that device. Until then an operation under review answers `approval_unavailable`.
+- **After updating, trust each device once:** `python3 -m admin trust-device iphone`, then type the code
+  it prints into the card on that device. Until then an operation under review answers `approval_unavailable`.
 - **Nod 2 is required.** Details: [trusted devices](approval-surface-adapter.md#trusted-devices).
 
 ## 1.0.0 — cryptographic hard cutover (breaking)
