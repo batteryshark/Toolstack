@@ -99,6 +99,7 @@ It doesn't protect against a program running as the service account, or one that
   `assets` (CSS/JS), and one module each for `login`, `dashboard`, `config`, `tools`,
   and `callers`. `views/__init__.py` re-exports the public surface.
 - `unlock.py`: what needs an unlock, and who has one.
+- `toolstack_update.py`: the commit the panel runs, the host's update routine, and the command to update by hand.
 - `auth.py`: scrypt password, HMAC session, CSRF tokens (all stdlib).
 - `supervisor.py`: broker process lifecycle (posix_spawn / killpg / `/v1/health`).
 - `broker_config.py`: the `BrokerRunConfig` the broker is started from (→ env).
