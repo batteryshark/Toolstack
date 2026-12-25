@@ -294,7 +294,7 @@ class NodSurface:
         payload = {
             "channel_id": self._channel, "title": f"Trust this device: {name}",
             "summary": "Its approvals will count from then on. Answer only if you just asked for this in a terminal.",
-            "options": [{"id": "approve", "label": "Trust this device", "kind": "approve_with_text",
+            "options": [{"id": "approve", "label": "Approve with the code", "kind": "approve_with_text",
                          "description": "Type the code your terminal shows.", "requires_text": True,
                          "text_placeholder": "Code from the terminal"}, _OPTIONS[1]],
             "dedupe_key": f"toolstack-device:{uuid.uuid4()}", "notification": {"redact": True},
