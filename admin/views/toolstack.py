@@ -29,8 +29,7 @@ def host_update_view(*, user, csrf, running, update, error=None) -> str:
             + (f"<p>Running: {_commit(running)}</p>" if running else "") + last
             + f"<form method='post' action='/toolstack/update' class='inline-form'>{_csrf_field(csrf)}"
             "<button type='submit' class='primary'>Update</button></form>"
-            "<p class='muted'>Update installs what is merged on main and restarts everything. If something doesn't come "
-            "back up, it returns to the version before.</p></section>")
+            "<p class='muted'>Update starts this host's own update routine. How it ended shows here.</p></section>")
     return page("Update Toolstack", body, user=user, csrf=csrf, nav="toolstack")
 
 
