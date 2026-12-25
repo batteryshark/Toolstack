@@ -136,7 +136,6 @@ One process, internal modules (not separate services):
 - `audit.py`: append-only audit log; the server adds a stderr sink.
 - `server.py`: the thin HTTP transport; binds localhost.
 - `brokerctl.py`: operator CLI (callers, policies, tokens, requests, audit).
-- `redaction.py`: bound + mask free-text before it enters audit.
 - `ratelimit.py`: per-caller fixed-window rate limiter.
 
 ## The tailnet step (operational, not code)

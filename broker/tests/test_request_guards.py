@@ -1,5 +1,6 @@
 """Input admission and approval receipt regressions with fake transports."""
 import io
+import json
 from email.message import Message
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -53,17 +54,17 @@ class RequestGuards(BrokerTestCase):
         self.assertEqual(handle("GET", path, headers, {}, ctx).status, 429)
         ctx.surface.poll.assert_called_once()
 
-    def test_approval_note_is_masked_in_storage_and_receipt(self):
+    def test_approval_note_reaches_the_agent_as_written(self):
+        written = "Pin 1.2.3, not 1.3.0. Host db.staging.internal, commit " + "a1" * 20 + ". " + "words " * 200
         for outcome in (approval.APPROVED, approval.REJECTED):
             ctx = self.make_ctx(catalog={"echo": {"say": "read"}})
             token = seed_caller(ctx.store, review=["echo.say"])
             headers = {"Authorization": f"Bearer {token}"}
             response = handle("POST", "/v1/actions/echo.say", headers, {}, ctx)
             rid = response.body["request_id"]
-            ctx.surface.set(outcome, note="Bearer fake-secret " + "words " * 200)
-            receipt = handle("GET", f"/v1/requests/{rid}", headers, {}, ctx)
-            note = ctx.store.approval_for_request(rid)["note"]
-            self.assertNotIn("fake-secret", note)
-            self.assertLessEqual(len(note), 283)
-            self.assertIn("[redacted]", note)
-            self.assertNotIn("fake-secret", str(receipt.body))
+            ctx.surface.set(outcome, note=written)
+            for _ in range(2):  # The answer itself, then a later look.
+                receipt = handle("GET", f"/v1/requests/{rid}", headers, {}, ctx)
+                self.assertIn(written, json.dumps(receipt.body))
+            self.assertEqual(ctx.store.approval_for_request(rid)["note"], written)
+            self.assertNotIn("staging", str(ctx.audit.events()))
