@@ -1,5 +1,6 @@
 """admin.tool_sources: copy a tool folder into the managed tools dir + record its source."""
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -144,6 +145,36 @@ class AddFromGithub(unittest.TestCase):
             (target / "app.py").write_text("# code\n", encoding="utf-8")
             return subprocess.CompletedProcess(cmd, 0, b"", b"")
         return run
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_repository_hidden_in_the_tool_folder_runs_nothing(self):
+        # Git takes a folder with HEAD, objects/ and refs/ for a repository of its own and obeys the config
+        # beside them, which came with the tool and can name a program to run.
+        upstream, marker = self.tmp / "upstream", self.tmp / "ran"
+        tool = upstream / "tools" / "weather"
+        for name, text in {"toolyard.toml": MANIFEST, "app.py": "# code\n", "HEAD": "ref: refs/heads/main\n",
+                           "objects/keep": "", "refs/keep": "",
+                           "config": '[core]\nrepositoryformatversion = 0\nbare = false\nworktree = .\n'
+                                     f'fsmonitor = "touch {marker}; false"\n'}.items():
+            (tool / name).parent.mkdir(parents=True, exist_ok=True)
+            (tool / name).write_text(text, encoding="utf-8")
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(upstream), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-qm", "v1")
+        url = "https://git.example.test/tools"   # an address the panel accepts; git reads the folder for it
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_VALUE_0": url,
+                                          "GIT_CONFIG_KEY_0": f"url.{upstream}.insteadOf"}):
+            tool_sources.add_from_github(url, str(self.root), subdir="tools/weather")
+            self.assertFalse(marker.exists(), "adding ran it")
+            self.assertEqual(tool_sources.read_source(self.root / "weather")["commit"], git("rev-parse", "HEAD"))
+            tool_sources.update(self.root / "weather")
+            self.assertFalse(marker.exists(), "updating ran it")
+        tool_sources.add_from_path(str(tool), str(self.tmp / "other"))
+        self.assertFalse(marker.exists(), "adding the folder from a checkout ran it")
 
     def test_clones_root_and_records_github_source(self):
         with mock.patch.object(tool_sources.shutil, "which", return_value="/usr/bin/git"), \

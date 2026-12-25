@@ -86,7 +86,8 @@ def add_from_github(repo: str, tools_root: str, existing_ids=(), *,
     with tempfile.TemporaryDirectory(prefix="tsr-clone-") as tmp:
         tool_dir = _clone_into(Path(tmp), url, branch, sub)
         return _ingest(tool_dir, Path(tools_root), existing_ids,
-                       {"type": "github", "url": url, "subdir": sub, "ref": branch, **git_head(tool_dir)},
+                       {"type": "github", "url": url, "subdir": sub, "ref": branch,
+                        **git_head(Path(tmp) / "repo")},
                        confirm_secret_items=confirm_secret_items)
 
 
@@ -138,10 +139,14 @@ def git_head(tool_dir: Path) -> dict:
     """The commit a tool's files are being copied from: ``{commit, commit_date}`` (full hash, ISO
     committer date) when ``tool_dir`` is in a git checkout, else ``{}`` so nothing is recorded.
     ``commit_dirty`` marks a path source whose folder differs from that commit (uncommitted or
-    untracked files get copied too), so the panel doesn't claim a commit the files don't match."""
+    untracked files get copied too), so the panel doesn't claim a commit the files don't match.
+
+    Git obeys the config of the repository it finds, which can name programs to run. So ask about a clone
+    at its root, where git finds the config it wrote itself, and never let git take a tool's own files
+    (HEAD, objects/, refs/, config) for a repository. An unpacked folder's own .git is still obeyed."""
     def git(*args) -> str:
-        return subprocess.run(["git", "-C", str(tool_dir), *args], capture_output=True, text=True,
-                              timeout=30, check=True, env=git_env()).stdout
+        return subprocess.run(["git", "-c", "safe.bareRepository=explicit", "-C", str(tool_dir), *args],
+                              capture_output=True, text=True, timeout=30, check=True, env=git_env()).stdout
     try:
         if not git("ls-files", "--", ".").strip():
             return {}   # an untracked folder that merely sits inside someone's checkout
@@ -192,7 +197,8 @@ def update(dir_path: str | Path) -> dict:
         if not (new_dir / "toolyard.toml").exists():
             raise NoManifest(str(new_dir))
         was = commit_label(source)
-        source = {k: v for k, v in source.items() if k not in _COMMIT_KEYS} | git_head(new_dir)
+        source = ({k: v for k, v in source.items() if k not in _COMMIT_KEYS}
+                  | git_head(Path(tmp) / "repo" if kind == "github" else new_dir))
         now = commit_label(source)
         merged = tool_authoring.read(new_dir)   # upstream operations + entrypoint
         # the managed dir is named by id (_ingest: root/<id>), so this guards against the source
