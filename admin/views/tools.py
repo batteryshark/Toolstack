@@ -64,9 +64,9 @@ def tools_view(*, user, csrf, tools, tools_root, banner=None, error=None, catalo
         # An external (tool_dirs) tool is unregistered (files left on disk); a managed tool under
         # the tools root is deleted. Show the action for both, with the matching verb + warning.
         if t.get("removable"):
-            confirm, label = f"Unregister {t['id']}? Its files stay on disk.", "Unregister"
+            confirm, label = f"Unregister {t['id']}? Its files stay on disk. Every caller loses its permissions for it.", "Unregister"
         else:
-            confirm, label = f"Remove {t['id']}? This deletes its managed folder and cannot be undone.", "Remove"
+            confirm, label = f"Remove {t['id']}? This deletes its managed folder and every caller's permissions for it, and cannot be undone.", "Remove"
         remove = (
             f"<form method='post' action='/tools/{esc(t['id'])}/remove' class='inline-form' "
             f"data-confirm='{esc(confirm)}'>"

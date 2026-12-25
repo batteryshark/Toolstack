@@ -114,20 +114,19 @@ class Store:
         path = db_path or default_db_path()
         if path != ":memory:":
             _private_parent(path)
-            # Precreate privately so SQLite's WAL/SHM inherit 0600, independent
-            # of ambient umask. Reject links; same-owner attackers are not isolated.
+            # Never open these files ourselves: closing any handle drops the locks SQLite holds on them elsewhere in
+            # this process, and another process could then write at the same time. Same-owner attackers are not isolated.
             for candidate in (path, path + "-wal", path + "-shm", path + "-journal"):
-                if candidate != path and not os.path.lexists(candidate):
-                    continue
-                fd = os.open(candidate, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
                 try:
-                    info = os.fstat(fd)
+                    info = os.lstat(candidate)
                     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
                         raise ValueError("database state must be a regular file owned by this user")
-                    os.fchmod(fd, 0o600)
-                finally:
-                    os.close(fd)
+                    os.chmod(candidate, 0o600)
+                except FileNotFoundError:
+                    continue
         self._conn = sqlite3.connect(path, check_same_thread=False)
+        if path != ":memory:":
+            os.chmod(path, 0o600)  # A new file: SQLite gives -wal and -shm the same mode.
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         # WAL lets the broker's long-lived connection and the admin app's

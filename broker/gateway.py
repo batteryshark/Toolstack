@@ -283,6 +283,9 @@ def _rest_body_max() -> int:
         return DEFAULT_REST_BODY_MAX
 
 
+_TEMPLATE_VAR = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")  # As in the forwarder.
+
+
 def _validate_rest_arguments(tool_op, arguments: dict) -> str | None:
     for key in ("variables", "headers"):
         value = arguments.get(key)
@@ -292,6 +295,13 @@ def _validate_rest_arguments(tool_op, arguments: dict) -> str | None:
             return f"{key} must be an object"
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
             return f"{key} must contain only string keys and values"
+    names = set(_TEMPLATE_VAR.findall(tool_op.path_template or ""))
+    given = set(arguments.get("variables") or {})
+    if given - names:
+        return "variables accepts only: " + (", ".join(sorted(names)) or "nothing")
+    if tool_op.verb != "GET" and names - given:
+        # The forwarder drops a filter whose variable is absent. On a write that widens the call.
+        return "variables must include: " + ", ".join(sorted(names - given))
     body_kind = tool_op.body_kind or "none"
     has_body = "body" in arguments
     body = arguments.get("body")
