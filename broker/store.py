@@ -86,6 +86,9 @@ CREATE TABLE IF NOT EXISTS audit_events (
 """
 
 
+LOCK_SECONDS = 5   # how long opening waits for another program's lock
+
+
 def default_db_path() -> str:
     state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
     return str(Path(state) / "toolstack" / "broker" / "broker.sqlite3")
@@ -119,7 +122,7 @@ class Store:
             for candidate in (path, path + "-wal", path + "-shm", path + "-journal"):
                 try:
                     info = os.lstat(candidate)
-                    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink > 1:
                         raise ValueError("database state must be a regular file owned by this user")
                     os.chmod(candidate, 0o600)
                 except FileNotFoundError:
@@ -133,7 +136,7 @@ class Store:
         # short-lived connections share this file (one writer + many readers)
         # without "database is locked"; busy_timeout serializes the rare write
         # collision. WAL does not apply to an in-memory DB (used in tests).
-        self._conn.execute("PRAGMA busy_timeout = 5000")
+        self._conn.execute(f"PRAGMA busy_timeout = {int(LOCK_SECONDS * 1000)}")
         try:
             # Serialize schema inspection and DDL across broker/admin startup.
             # executescript implicitly commits, so execute each static statement.
@@ -156,11 +159,23 @@ class Store:
             self._conn.execute("PRAGMA user_version = 3")
             self._conn.commit()
             if path != ":memory:":
-                self._conn.execute("PRAGMA journal_mode = WAL")
+                self._use_wal()
         except BaseException:
             self._conn.rollback()
             self._conn.close()
             raise
+
+    def _use_wal(self) -> None:
+        """SQLite doesn't wait with this switch: it fails at once while another program is upgrading or switching."""
+        deadline = time.monotonic() + LOCK_SECONDS
+        while True:
+            try:
+                self._conn.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as error:
+                if error.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY or time.monotonic() > deadline:
+                    raise
+            time.sleep(0.01)
 
     # --- callers & tokens ---------------------------------------------------
 
