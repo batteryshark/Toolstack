@@ -190,8 +190,8 @@ def main():
                        'algorithm': 'p256_mldsa65_v1', 'public_key': phone.public_key}})
         device_token, phone.device = enrolled['token'], enrolled['device_id']
 
-        def answer(card, option, text=None):
-            signature = phone.signature(card['card'], option, option, text)
+        def answer(card, option, text=None, kind=None):
+            signature = phone.signature(card['card'], option, kind or option, text)
             return api(nod_url, f"/api/v1/requests/{card['id']}/options/{option}", device_token,
                        {'text': text, 'signature': {k: v for k, v in signature.items()
                                                     if k not in ('public_key', 'verified')}})
@@ -340,8 +340,9 @@ field = "PROOF"
         check('no card while no device is trusted', early['detail'] == 'NoTrustedDevice' and not waiting())
         trusting = start('trust-device', [sys.executable, '-m', 'admin', 'trust-device', 'phone'], admin_env)
         card, = ready(asked, [trusting])
-        check('the terminal shows the code on the card', card['summary'][-5:-1] in (temp / 'trust-device.log').read_text())
-        answer(card, 'approve')
+        code = (temp / 'trust-device.log').read_text().split(' there.')[0][-6:]
+        check('the code is not on the card', code.isdigit() and code not in card['card'])
+        answer(card, 'approve', code, 'approve_with_text')
         check('the operator command trusts the device that approved', trusting.wait(timeout=10) == 0)
         call = ('call', 'slice.check', arguments, '--reason', reason, '--idempotency-key', 'fixture-review-1')
         pending = cli(*call)

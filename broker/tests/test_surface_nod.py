@@ -413,27 +413,37 @@ class NodSurfaceHTTP(unittest.TestCase):
             with self.assertRaisesRegex(CardChanged, "Nod 2"):
                 self.surface.open(CARD)
 
-    def trust(self, name, device, kind="approve"):
-        _FakeNod.decision = staticmethod(lambda: _resolved_view(kind, device=device))
-        return self.surface.trust(name, "4821", every=0)
+    def trust(self, name, device, kind="approve_with_text", typed="482193"):
+        _FakeNod.decision = staticmethod(lambda: _resolved_view(kind, device=device, text=typed))
+        return self.surface.trust(name, "482193", every=0)
 
     def test_trusting_a_device_needs_its_own_signed_approval(self):
         self.devices.unlink()
         self.trust("iphone", PHONE)
         self.assertEqual(load_devices(self.devices), [PHONE.trusted("iphone")])
         self.assertEqual(self.devices.stat().st_mode & 0o777, 0o600)
-        self.assertIn("4821", _FakeNod.created["body"]["summary"])
         self.trust("mac", STRANGER)
         again = Device(device="device-3", key="key-3")
         self.trust("iphone", again)   # paired again: the same name replaces the old key
         self.assertEqual(load_devices(self.devices), [STRANGER.trusted("mac"), again.trusted("iphone")])
-        for kind, change in (("reject", {}), ("approve", {"signature": None})):
-            view = _resolved_view(kind, device=PHONE)
+        for kind, change in (("reject", {}), ("approve_with_text", {"signature": None})):
+            view = _resolved_view(kind, device=PHONE, text="482193")
             view["decision"].update(change)
             _FakeNod.decision = view
             with self.assertRaises(ValueError):
-                self.surface.trust("tablet", "4821", every=0)
+                self.surface.trust("tablet", "482193", every=0)
         self.assertEqual(len(load_devices(self.devices)), 2)
+
+    def test_only_who_reads_the_terminal_gets_a_device_trusted(self):
+        # Everyone on the channel gets the card, and the first answer closes it.
+        save_devices(self.devices, [PHONE.trusted("iphone")])
+        for typed in (None, "", "000000"):
+            with self.subTest(typed), self.assertRaisesRegex(ValueError, "code"):
+                self.trust("iphone", STRANGER, typed=typed)
+        with self.assertRaises(ValueError):
+            self.trust("iphone", STRANGER, kind="approve")
+        self.assertNotIn("482193", json.dumps(_FakeNod.created["body"]))
+        self.assertEqual(load_devices(self.devices), [PHONE.trusted("iphone")])
 
     def test_poll_dismiss_is_not_an_approval(self):
         _FakeNod.decision = _resolved_view("dismiss")

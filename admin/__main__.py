@@ -55,13 +55,13 @@ def _surface():
 
 
 def _trust_device(args) -> None:
-    code = f"{secrets.randbelow(10000):04d}"
-    print(f"Approve the card \"Trust this device: {args.name}\" on that device, if it shows {code}.", flush=True)
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    print(f"Open the card \"Trust this device: {args.name}\" on that device and type {code} there.", flush=True)
     try:
-        _surface().trust(args.name, code)
+        device = _surface().trust(args.name, code)
     except (OSError, ValueError) as exc:
         raise SystemExit(f"not trusted: {exc}") from None
-    print(f"Approvals from {args.name} count from now on.")
+    print(f"Approvals from {args.name} (user {device['user_id']}, device {device['device_id']}) count from now on.")
 
 
 def _trusted_devices(args) -> None:
