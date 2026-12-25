@@ -325,7 +325,11 @@ def _cmd_vault_set(args) -> None:
     if sys.stdin.isatty():
         value = getpass.getpass(f"value for {args.tool}.{args.field}: ")
     else:
-        value = sys.stdin.readline().rstrip("\n")
+        value = sys.stdin.read().removesuffix("\n")
+        if "\n" in value:
+            raise SystemExit(f"more than one line for {args.tool}.{args.field}; vault unchanged")
+    if not value:
+        raise SystemExit(f"no value given for {args.tool}.{args.field}; vault unchanged")
     from .plugins.localfile import _Vault, _vault_passphrase
     passphrase = _vault_passphrase()
     _Vault(cfg.localfile.vault_file, passphrase).set(args.tool, args.field, value)

@@ -117,7 +117,8 @@ target unknown. Each row/target needs membership in that same receipt;
 `/api/tools` discovery is independent and is not registration proof.
 
 Files added, tool Start, and broker registration are separate explicit stages.
-Adding never starts a tool or grants authority automatically. Registration proves
+Adding never starts a tool or grants authority automatically, and removing one clears every
+caller's permissions for it. Registration proves
 neither process liveness nor health. `DELETE /api/tools/{id}` returns
 `{removed: id, deleted: false}` for external unregister/files retained and
 `deleted: true` for managed-folder deletion. Missing deletion metadata leaves the

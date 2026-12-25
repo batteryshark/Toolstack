@@ -140,8 +140,21 @@ class RestEnvelopeValidation(BrokerTestCase):
             with self.subTest(arguments=arguments):
                 self.assertEqual(self._post(arguments).status, 400)
 
+    def test_a_missing_or_misspelt_filter_never_widens_a_write(self):
+        def call(verb, variables):
+            meta = {**self.meta, "verb": verb, "path_template": "/messages?older_than={days}", "body_kind": "none"}
+            ctx = self.make_ctx(catalog={"jira": {"clear": "write"}}, tool_type="rest", rest_meta=meta)
+            token = seed_caller(ctx.store, allow=["jira.clear"])
+            status = handle("POST", "/v1/actions/jira.clear", _bearer(token), {"arguments": variables}, ctx).status
+            return status, len(ctx.runtime.calls)
+        self.assertEqual(call("DELETE", {"variables": {"day": "30"}}), (400, 0))
+        self.assertEqual(call("DELETE", {}), (400, 0))
+        self.assertEqual(call("GET", {"variables": {"day": "30"}}), (400, 0))
+        self.assertEqual(call("GET", {}), (200, 1))  # A filter left out of a read stays optional.
+        self.assertEqual(call("DELETE", {"variables": {"days": "30"}}), (200, 1))
+
     def test_valid_text_envelope_submits(self):
-        r = self._post({"variables": {"id": "u42"}, "headers": {"X": "y"}, "body": "{}"})
+        r = self._post({"headers": {"X": "y"}, "body": "{}"})
         self.assertEqual(r.status, 200)
         self.assertEqual(r.body["status"], "ok")
 

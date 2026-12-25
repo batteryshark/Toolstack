@@ -6,6 +6,11 @@
   Before, whoever controlled the Nod server could approve anything.
 - **After updating, trust each device once:** `python3 -m admin trust-device iphone`, then type the code
   it prints into the card on that device. Until then an operation under review answers `approval_unavailable`.
+- **A tool's own files can't run a program when you add or update it.**
+- **Your note on a card reaches the agent as you wrote it.** Before, version numbers, addresses and long notes were cut.
+- **`vault-set` refuses an empty value** or more than one line, and keeps the old secret.
+- **Removing a tool clears every caller's permissions for it.** Adding it back starts with none.
+- **A write with a missing or misspelt variable is refused,** where it used to lose its filter.
 - **Nod 2 is required.** Details: [trusted devices](approval-surface-adapter.md#trusted-devices).
 
 ## 1.0.0 — cryptographic hard cutover (breaking)

@@ -170,6 +170,25 @@ class PolicyLimits(unittest.TestCase):
                 with self.assertRaises((PermissionError, ValueError)):
                     cli._cmd_vault_get(args)
 
+    def test_vault_set_keeps_the_old_secret_when_there_is_no_new_one(self):
+        from sps.plugins.localfile import _Vault
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "vault.json"
+            _Vault.init(path, "fake-passphrase").set("demo", "API_KEY", "fake-old")
+            cfg = replace(_ctx().config, sp_plugin="localfile", localfile=LocalFileBlock(str(path)))
+            args = SimpleNamespace(config="unused", tool="demo", field="API_KEY")
+            def run(typed, tty=False):
+                stdin = io.StringIO(typed)
+                stdin.isatty = lambda: tty
+                with mock.patch.dict(os.environ, {"SP_VAULT_PASSPHRASE": "fake-passphrase"}, clear=True), mock.patch("sps.cli.cfgmod.load_config", return_value=cfg), mock.patch("sys.stdin", stdin), mock.patch("getpass.getpass", return_value=typed), mock.patch("builtins.print"):
+                    cli._cmd_vault_set(args)
+            for typed, tty in (("", False), ("\n", False), ("", True), ("first\nsecond\n", False)):
+                with self.subTest(typed=typed, tty=tty), self.assertRaises(SystemExit):
+                    run(typed, tty)
+                self.assertEqual(_Vault(path, "fake-passphrase").get("demo", "API_KEY"), "fake-old")
+            run("fake-new\n")
+            self.assertEqual(_Vault(path, "fake-passphrase").get("demo", "API_KEY"), "fake-new")
+
     def test_write_value_utf8_byte_limit(self):
         ctx = _ctx(audit=mock.Mock())
         handlers.handle_register(ctx, _reg_msg(secrets=[{"name": "key", "field": "f", "writable": True}]))

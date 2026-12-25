@@ -197,3 +197,17 @@ def revoke_token(store: Store, prefix: str, operator: str, surface=None) -> int:
         record_admin_event(store, operator, "token_revoked",
                            {"prefix": prefix, "count": count, "cancelled_approvals": cancelled})
     return count
+
+
+def forget_tool(store: Store, tool: str, operator: str) -> None:
+    """Drop every caller's rules for a removed tool, so a later tool with the same id starts denied."""
+    for caller in store.list_callers():
+        before = store.policy_for(caller["id"])
+        after = dict(before)
+        for key in ("tools", "disabled_functions"):
+            if key in before:
+                after[key] = {t: rules for t, rules in before[key].items() if t != tool}
+        if "enabled" in before:
+            after["enabled"] = [t for t in before["enabled"] if t != tool]
+        if after != before and not store.compare_and_set_policy(caller["id"], before, after, operator):
+            raise ValueError(f"Policy for {caller['name']} changed during removal; try again")

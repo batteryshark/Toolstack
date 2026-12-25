@@ -40,8 +40,10 @@ before insertion. Query variable values are stripped, bounded, validated against
 the same printable-ASCII set plus space and single quote, and percent-encoded
 before insertion.
 
-When a query variable referenced by the template is absent from the caller's
-`variables`, the entire `name=value` pair is dropped from the query string; if no
+The broker refuses a variable name the template doesn't have, and, for anything but `GET`, a call that leaves one
+out: without its filter, a write would reach further than asked.
+
+When a `GET` leaves out a query variable, the entire `name=value` pair is dropped from the query string; if no
 pairs remain, the leading `?` is removed from the URL entirely before the
 outbound call. Static query text (pairs without a `{name}` placeholder) is
 always preserved. Path placeholders still raise `missing_variable` when absent.
