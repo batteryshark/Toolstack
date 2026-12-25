@@ -54,8 +54,8 @@ agent ──token──▶ broker ──▶ tool ──▶ SPS ──▶ your va
   wrapped without code through the [REST forwarder](docs/rest-forwarder.md).
 - **SPS** (Secrets Procurement Service): gives each started tool exactly the secrets it was
   granted, over local TLS. See [docs/sps.md](docs/sps.md).
-- **Admin**: the operator's control panel for callers, policies and tools, as a web page, a
-  desktop window ([desktop/](desktop/)) or a native Mac app ([macapp/](macapp/)).
+- **Admin**: the operator's control panel for callers, policies and tools, a
+  [web page](admin/README.md).
 - **Agent client**: the `toolstack` CLI, a skill and an MCP adapter an agent uses to discover
   and call tools ([client/SKILL.md](client/SKILL.md)).
 - **nod** (separate project): the approval app that asks you to approve or reject.

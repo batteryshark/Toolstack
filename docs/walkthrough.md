@@ -43,8 +43,7 @@ tamper-proof record. Redaction patterns do not prove arbitrary arguments secret-
 
 SPS decrypts localfile data in memory and tools cache plaintext values. Restart loses
 registrations; runner recovery must restore current grants and retry failures. Stop
-SPS before direct localfile provisioning to avoid stale competing writers. Native
-and desktop surfaces have separate contracts and validation; full parity is not claimed.
+SPS before direct localfile provisioning to avoid stale competing writers.
 
 Schema3 caller-scoped receipts, manual pruning and new-only restore remain integrated
 in the current product boundary `78ea904` (unchanged at `8e4bb2e`). For a fake call, choose a stable nonsecret key:

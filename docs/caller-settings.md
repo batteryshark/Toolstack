@@ -1,8 +1,7 @@
 # Caller settings
 
 Open a caller's **Settings** action, double-click its row or select it and press Return.
-Web and desktop use a modal popup; the Mac app uses a native sheet. Both tabs share one
-draft and one **Save changes** button.
+Both tabs share one draft and one **Save changes** button.
 
 - **Enabled tools:** switch on a whole tool to enable all its functions. Expand its
   group to exclude individual functions. Enabling is not an Allow grant.
@@ -12,15 +11,14 @@ draft and one **Save changes** button.
   search/filter active, **All matches / None matches** act only on the visible matches
   in that tool. Without filters, **All / None** act on the whole tool. Neither grants Allow.
 
-Both tabs, filters and edits are kept on this device across app/window closure. Drafts
+Both tabs, filters and edits are kept in this browser after the window closes. Drafts
 are scoped to the server installation, operator and caller identity, not just the caller
 name. No bearer tokens, passwords, CSRF values or workload secrets are stored in drafts.
-Browser private mode or clearing website data removes browser drafts. The desktop shell
-uses persistent website storage; the Mac app keeps owner-only files in Application Support.
-If storage fails, the editor warns you to keep the window open or save before quitting.
+Private mode or clearing website data removes them. If storage fails, the editor warns you
+to keep the window open or save before quitting.
 
 Cancel/Escape with edits offers Stay (the safe default), Keep draft and close, or explicit
-Discard. Closing the app does not apply a draft. Saving commits both tabs and invalidates
+Discard. Closing the window does not apply a draft. Saving commits both tabs and invalidates
 pending approvals in the same SQLite transaction.
 
 ## Changed elsewhere and unknown saves
@@ -34,17 +32,16 @@ disappeared, the old draft is kept and cannot be silently applied to another tar
 
 A timeout or missing/mismatched receipt is **Save outcome unknown**, not proof of failure.
 No write is replayed. Compare before deciding whether another save is needed. Interrupted
-saves stay blocked after relaunch. Discarding a draft does not undo a write already applied.
+saves stay blocked after reopening the page. Discarding a draft does not undo a write already applied.
 
-## API compatibility
+## What a save does
 
-`GET /api/callers/{name}/settings` returns the catalog, policy, installation/caller identity
-and revision. `PUT` takes that revision plus catalog-scoped `enabled`, `disabled_functions`
+`GET /callers/{name}/settings` returns the catalog, policy, installation/caller identity
+and revision. `POST` takes that revision plus catalog-scoped `enabled`, `disabled_functions`
 and `tools` maps and commits both tabs together. A stale revision returns 409 without a write.
 Unseen tools, functions and policy metadata are preserved, not replaced by the visible form.
-The authenticated HTML endpoint uses the same mutation with cookie/CSRF protection.
 
-The older policy/tools routes and CLI remain available. Legacy policies keep their previous
+The separate policy and tools pages and the CLI remain available. Legacy policies keep their previous
 semantics until saved as combined settings. Combined settings use explicit enablement and
 function exclusions as execution gates; policy-only updates preserve these gates. To grant
 a disabled function, enable it as well as setting its policy. Older tools updates still

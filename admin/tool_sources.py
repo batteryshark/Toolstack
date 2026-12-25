@@ -1,12 +1,12 @@
 """Bring a tool's directory INTO the deployment's managed tools dir.
 
-The native app and Docker deployments can't reference arbitrary host paths at run time, so
+Docker deployments can't reference arbitrary host paths at run time, so
 "adding" a tool COPIES its folder into the broker's ``tools_root`` (where it is auto-discovered).
 A small ``.tsr-source.json`` sidecar records where it came from (a local path or a git repo) so
 the tool can be re-synced later ("Update"), and which commit of that source is installed.
 
 Secret *values* are never involved here: only the tool's files and its manifest. The manifest
-must already exist in the source folder; authoring one for a code-only folder is a separate flow.
+must already exist in the source folder; for code without one, author the tool in place (/tools/new).
 """
 
 from __future__ import annotations
@@ -263,34 +263,6 @@ def _ingest(tool_dir: Path, root: Path, existing_ids, meta: dict, *, confirm_sec
         raise ValueError(f"a tool named '{tool_id}' already exists")
     dest = _copy_tool_dir(tool_dir, root, tool_id)
     write_source(dest, meta)
-    td = load_tool(dest / "toolyard.toml")
-    return {"id": td.id, "type": td.type, "description": td.description, "path": str(dest)}
-
-
-def add_with_manifest(source: str, tools_root: str, existing_ids, manifest: dict, *, confirm_secret_items=False) -> dict:
-    """The 'point at code, author the tool in-app' flow: copy a folder that need NOT contain a
-    toolyard.toml into ``tools_root/<id>`` and write the authored manifest into the copy. Returns
-    ``{id, type, description, path}``. Raises ``ValueError`` on a bad source / invalid manifest / id
-    clash. NO source sidecar is written: there's no upstream manifest to re-pull, so the tool isn't
-    'updatable' (its id/ops are what you authored; description+secrets stay editable)."""
-    src = _resolved_dir(source)
-    if not tools_root:
-        raise ValueError("no tools_root is configured")
-    root = Path(tools_root)
-    if src.resolve() == root.resolve() or root.resolve() in src.resolve().parents:
-        raise ValueError("source folder is inside the tools dir; choose a folder outside it")
-    tool = tool_authoring.normalize(manifest)
-    errors = list(tool_authoring.validate(tool, confirm_secret_items=confirm_secret_items))
-    ep = tool_authoring.entrypoint_error(tool, src)
-    if ep:
-        errors.append(ep)
-    if errors:
-        raise ValueError("; ".join(errors))
-    tool_id = tool["id"]
-    if tool_id in set(existing_ids):
-        raise ValueError(f"a tool named '{tool_id}' already exists")
-    dest = _copy_tool_dir(src, root, tool_id)
-    tool_authoring.write(dest, tool, confirm_secret_items=confirm_secret_items)
     td = load_tool(dest / "toolyard.toml")
     return {"id": td.id, "type": td.type, "description": td.description, "path": str(dest)}
 

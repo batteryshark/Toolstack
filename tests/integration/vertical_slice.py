@@ -122,7 +122,7 @@ def main():
     runner = ProcessRunner()
     running = None
     admin = None
-    operator = None
+    web = None
     supervised = None
 
     def check(name, condition=True):
@@ -282,7 +282,9 @@ field = "PROOF"
         store.set_policy(caller, policy)
         store.close()
         # The real admin owns broker creation from the beginning; never adopt a PID.
-        from admin import auth, settings, broker_config
+        from admin import auth, settings, broker_config, supervisor
+        import httpx
+        import re
         (temp / 'tools').mkdir()
         password = 'FAKE-operator-' + uuid.uuid4().hex
         settings.write_password_hash(auth.hash_password(password))
@@ -299,12 +301,20 @@ field = "PROOF"
         def admin_start(label):
             child = start(label, [sys.executable, '-m', 'admin', 'serve', '--port', str(ap)], admin_env)
             ready(lambda: urllib.request.urlopen(admin_url + '/login', timeout=2).close(), [child])
-            token = api(admin_url, '/api/login', body={'password': password})['token']
-            return child, token
+            browser = httpx.Client(base_url=admin_url, trust_env=False, timeout=30, follow_redirects=True)
+            page = browser.post('/login', data={'username': 'admin', 'password': password})
+            check('operator signs in on the page', page.url.path == '/')
+            return child, browser
+
+        def press(path, **fields):
+            csrf = re.search(r"name=['\"]_csrf['\"] value=['\"]([^'\"]+)", web.get('/').text).group(1)
+            response = web.post(path, data={'_csrf': csrf, **fields})
+            check('page accepts ' + path, response.status_code == 200 and "<div class='error'>" not in response.text)
 
         def broker_start():
             nonlocal supervised
-            status = api(admin_url, '/api/broker/start', operator, {})
+            press('/broker/start')
+            status = supervisor.status()
             supervised = (status['pid'], _process_identity(status['pid']))
             assert status['healthy'] and supervised[1] is not None
             evidence['processes'].append({'label': 'admin-owned-broker', 'pid': supervised[0], 'identity': supervised[1]})
@@ -312,22 +322,13 @@ field = "PROOF"
         def broker_stop():
             nonlocal supervised
             assert supervised and _process_identity(supervised[0]) == supervised[1]
-            status = api(admin_url, '/api/broker/stop', operator, {})
-            check('admin API stops and reaps owned broker', not status['running'] and _process_identity(supervised[0]) is None)
+            press('/broker/stop')
+            check('admin stops and reaps owned broker', not supervisor.status()['running'] and _process_identity(supervised[0]) is None)
             supervised = None
 
-        admin, operator = admin_start('admin')
-        saved = api(admin_url, '/api/config', operator, {'approval_ttl': 420})
-        check('JSON config save preserves external tool_dirs', saved['tool_dirs'] == [str(toolpath)])
-        import httpx
-        import re
-        with httpx.Client(base_url=admin_url, trust_env=False, timeout=5) as web:
-            web.cookies.set('toolstack_admin_session', operator)
-            page = web.get('/config')
-            csrf = re.search(r"name=['\"]_csrf['\"] value=['\"]([^'\"]+)", page.text).group(1)
-            response = web.post('/config', data={'_csrf': csrf, 'approval_ttl': '421'})
-            check('authenticated HTML config save', response.status_code == 200)
-        check('HTML config preserves external tool_dirs', api(admin_url, '/api/config', operator)['tool_dirs'] == [str(toolpath)])
+        admin, web = admin_start('admin')
+        press('/config', approval_ttl='421')
+        check('config save preserves external tool_dirs', broker_config.load().tool_dirs == [str(toolpath)])
         broker_start()
         denied = cli('call', 'slice.blocked', '{}', success=False)
         check('explicit deny policy', denied['status'] == 'denied')
@@ -431,12 +432,12 @@ field = "PROOF"
         safe = HttpRuntime(tool_secret=lambda _: running.channel_secret).execute(op, {}, 9001, 'fixture')
         check('vault value affects tool result without echo', safe['secret_gate'] is False)
         check('local vault encrypted', fake.encode() not in vaultfile.read_bytes())
-        admin, operator = admin_start('admin-restart')
-        persisted = api(admin_url, '/api/config', operator)
-        check('actual admin restart reads persisted config', persisted['approval_ttl'] == 421 and persisted['tool_dirs'] == [str(toolpath)])
+        web.close()
+        admin, web = admin_start('admin-restart')
+        check('actual admin restart reads persisted config', "name='approval_ttl' type='text' value='421'" in web.get('/config').text)
         check('admin restart retains live tool identity', runner.is_alive(running))
-        check('admin restart retains persisted policy/grants', api(admin_url, '/api/callers/fake-agent/policy', operator)['policy'] == policy)
-        check('external tool recoverable through admin API', any(t['id'] == 'slice' for t in api(admin_url, '/api/tools', operator)['tools']))
+        check('admin restart retains persisted policy/grants', web.get('/callers/fake-agent/settings', headers={'Accept': 'application/json'}).json()['policy'] == policy)
+        check('external tool still listed on the page', '/toolyard/tools/slice/stop' in web.get('/tools').text)
         broker_start()
         check('policy persists after broker restart', cli('call', 'slice.blocked', '{}', success=False)['status'] == 'denied')
         for path in [settings.state_dir() / 'broker.log', temp / 'admin.log', temp / 'admin-restart.log', temp / 'sps.audit',
@@ -446,8 +447,9 @@ field = "PROOF"
         with sqlite3.connect(db) as connection:
             dump = '\n'.join(connection.iterdump())
         check('no fake value in broker database including audit/results', fake not in dump)
-        audit = json.dumps(api(admin_url, '/api/audit', operator)['audit'])
-        check('audit omits private credential and reason', private not in audit and reason not in audit)
+        dashboard = web.get('/').text
+        check('dashboard audit omits private credential and reason',
+              'gateway.' in dashboard and private not in dashboard and reason not in dashboard)
         broker_stop()
         evidence['outcome'] = 'PASS'
     finally:

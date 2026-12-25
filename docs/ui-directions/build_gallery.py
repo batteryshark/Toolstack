@@ -17,9 +17,9 @@ PRIMARY={('grant',0):'Enable notes-demo',('grant',1):'Retry save',('grant',2):'B
          ('recover',0):'Review restart',('recover',1):'Restart notes-demo',('recover',2):'Refresh state'}
 
 class SVG:
- def __init__(self,title,native=False):
+ def __init__(self,title):
   self.s=[f'<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-label="{E(title)}"><title>{E(title)}</title>', '<style>text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}</style>']
-  self.parent='';self.n=0;self.native=native
+  self.parent='';self.n=0
  def attrs(self,kind):
   self.n+=1
   return f'data-id="e{self.n}" data-parent="{self.parent}" data-kind="{kind}"'
@@ -29,9 +29,9 @@ class SVG:
  def text(self,x,y,t,size=16,color=INK,weight=400):
   self.s.append(f'<text {self.attrs("text")} x="{x}" y="{y}" font-size="{size}" fill="{color}" font-weight="{weight}">{E(t)}</text>')
  def button(self,x,y,t,primary=False,w=170,selected=False):
-  parent=self.parent;h=32 if self.native else 38
-  self.parent=self.box(x,y,w,h,BLUE if primary else '#e3edfc' if selected else '#fff',BLUE if primary else LINE,5,'control')
-  self.text(x+12,y+(22 if self.native else 25),t,14 if self.native else 16,'#fff' if primary else INK,550)
+  parent=self.parent
+  self.parent=self.box(x,y,w,38,BLUE if primary else '#e3edfc' if selected else '#fff',BLUE if primary else LINE,5,'control')
+  self.text(x+12,y+25,t,16,'#fff' if primary else INK,550)
   self.parent=parent
  def row(self,x,y,w,label,value):
   parent=self.parent;self.parent=self.box(x,y,w,43,'#fff',LINE,0)
@@ -43,52 +43,45 @@ class SVG:
   self.parent=parent
  def end(self):return ''.join(self.s)+'</svg>'
 
-def screen(d,surface,flow,step):
- native=surface=='mac';p=SVG(f'{DIRECTIONS[d][0]} / {surface} / {flow} / {step}',native)
+def screen(d,flow,step):
+ p=SVG(f'{DIRECTIONS[d][0]} / web / {flow} / {step}')
  root=p.box(0,0,1440,900,'#f6f7f9',LINE,0);p.parent=root
  # Only true ancestor/descendant containment is allowed by the overlap checker.
- bar=p.box(0,0,1440,64 if native else 40,'#edeff3',LINE,0);p.parent=bar
- for i,col in enumerate(['#ff6058','#ffbd2e','#28c840']):p.box(20+i*22,20 if native else 14,12,12,col,col,6,'decoration')
- p.text(110,38 if native else 26,'Toolstack Operator' if native else 'Toolstack · desktop shell' if surface=='shell' else 'Toolstack Admin',16,INK,600)
- p.text(1130,38 if native else 26,'Design mockup · 02',14,MUTED)
+ bar=p.box(0,0,1440,40,'#edeff3',LINE,0);p.parent=bar
+ for i,col in enumerate(['#ff6058','#ffbd2e','#28c840']):p.box(20+i*22,14,12,12,col,col,6,'decoration')
+ p.text(110,26,'Toolstack Admin',16,INK,600)
+ p.text(1130,26,'Design mockup · 02',14,MUTED)
  p.parent=root
- if not native:
-  nav=p.box(0,40,1440,64,NAV,NAV,0);p.parent=nav
-  p.text(28,80,'▤  Toolstack',23,'#fff',650)
-  if d!='b':
-   for i,t in enumerate(['Dashboard','Tools','Config']):p.text(285+i*145,79,t,17,'#fff' if t==('Dashboard' if flow=='grant' else 'Tools') else '#c7d0dc',550)
-  p.text(1110,79,'Local admin',16,'#c7d0dc')
-  p.parent=root
+ nav=p.box(0,40,1440,64,NAV,NAV,0);p.parent=nav
+ p.text(28,80,'▤  Toolstack',23,'#fff',650)
+ if d!='b':
+  for i,t in enumerate(['Dashboard','Tools','Config']):p.text(285+i*145,79,t,17,'#fff' if t==('Dashboard' if flow=='grant' else 'Tools') else '#c7d0dc',550)
+ p.text(1110,79,'Local admin',16,'#c7d0dc')
+ p.parent=root
  entity='writer-demo' if flow=='grant' else 'weather-demo' if flow=='add' else 'notes-demo'
  section='Callers' if flow=='grant' else 'Tools'
- if d=='a':
-  if native:
-   nav=p.box(0,64,1440,54,'#f4f5f7',LINE,0);p.parent=nav
-   for i,t in enumerate(['Callers','Tools','Activity','Config']):p.button(405+i*150,75,t,w=140,selected=t==section)
-   p.parent=root
-   x,w,top=302,836,186
-  else:x,w,top=96,1248,158
+ if d=='a':x,w,top=96,1248,158
  elif d=='b':
-  rail=p.box(0,64 if native else 104,220,836 if native else 796,'#eef1f5' if native else NAV,LINE,0);p.parent=rail
+  rail=p.box(0,104,220,796,NAV,LINE,0);p.parent=rail
   for i,t in enumerate(['Callers','Tools','Requests','Config']):
-   y=105+i*48 if native else 145+i*48
+   y=145+i*48
    if t==section:
-    selected=p.box(12,y-24,196,38,'#dceaff' if native else '#314965','none',5);p.parent=selected
-   p.text(28,y,t,16,INK if native else '#e2e9f2',550);p.parent=rail
+    selected=p.box(12,y-24,196,38,'#314965','none',5);p.parent=selected
+   p.text(28,y,t,16,'#e2e9f2',550);p.parent=rail
   p.parent=root
-  collection=p.box(220,64 if native else 104,245,836 if native else 796,'#f9fafc',LINE,0);p.parent=collection
-  p.text(242,103 if native else 143,section,17,INK,600)
+  collection=p.box(220,104,245,796,'#f9fafc',LINE,0);p.parent=collection
+  p.text(242,143,section,17,INK,600)
   names=['writer-demo','reader-demo'] if flow=='grant' else ['weather-demo','notes-demo','echo-demo']
-  for i,t in enumerate(names):p.button(232,(126 if native else 166)+i*48,t,w=221,selected=t==entity)
-  p.parent=root;x,w,top=497,911,158 if native else 196
+  for i,t in enumerate(names):p.button(232,166+i*48,t,w=221,selected=t==entity)
+  p.parent=root;x,w,top=497,911,196
  else:
-  rail=p.box(0,64 if native else 104,260,836 if native else 796,'#edf3fc',LINE,0);p.parent=rail
-  p.text(24,106 if native else 146,FLOWS[flow][0],18,INK,600)
-  for i,t in enumerate(FLOWS[flow][1]):p.button(16,(134 if native else 174)+i*56,f'{i+1}  {t}',w=228,selected=i==step)
-  p.parent=root;x,w,top=304,1096,158 if native else 196
+  rail=p.box(0,104,260,796,'#edf3fc',LINE,0);p.parent=rail
+  p.text(24,146,FLOWS[flow][0],18,INK,600)
+  for i,t in enumerate(FLOWS[flow][1]):p.button(16,174+i*56,f'{i+1}  {t}',w=228,selected=i==step)
+  p.parent=root;x,w,top=304,1096,196
  p.text(x,top-18,section+' / '+entity,16,MUTED,550)
  titles={'grant':['Enable notes-demo','Policy','Saved policy'], 'add':['Add a local folder','Start weather-demo','Restart local broker?'], 'recover':['notes-demo · Process absent','Restart notes-demo?','Restart outcome unknown']}
- p.text(x,top+23,titles[flow][step],25 if native else 28,INK,650)
+ p.text(x,top+23,titles[flow][step],28,INK,650)
  # Scope is a single compact identifier line, not an empty inspector column.
  scope='writer-demo  /  notes-demo  /  read_note' if flow=='grant' else 'Local admin  /  weather-demo' if flow=='add' else 'Local admin  /  notes-demo'
  p.text(x,top+56,scope,15,MUTED)
@@ -136,35 +129,32 @@ def screen(d,surface,flow,step):
   else:
    p.notice(xx,y+20,ww,['Connection lost before restart result.','Outcome unknown · Refresh before retrying.'])
    p.text(xx,y+126,'Last observed: process absent · 10:42',15,MUTED)
- # Native dialogs use right-aligned compact standard-sized actions.
  bottom=y+heights[flow][step]-57
  primary=PRIMARY[flow,step]
  pw=210 if len(primary)>18 else 180
- ax=x+w-24-pw if native else xx
- p.button(ax,bottom,primary,True,pw)
+ p.button(xx,bottom,primary,True,pw)
  secondary='Cancel' if (flow,step) in [('grant',0),('add',0),('recover',1)] else 'Keep editing' if (flow,step)==('grant',1) else 'Not now' if (flow,step)==('add',2) else 'Refresh state' if (flow,step)==('recover',0) else None
  if secondary:
-  sx=ax-158 if native else ax+pw+14
-  p.button(sx,bottom,secondary,w=144)
+  p.button(xx+pw+14,bottom,secondary,w=144)
  return p.end()
 
 def build():
  out=ROOT/'visuals';out.mkdir(exist_ok=True)
- screens={f'{d}-{s}-{f}-{n}':screen(d,s,f,n) for d in DIRECTIONS for s in ('web','shell','mac') for f in FLOWS for n in range(3)}
+ screens={f'{d}-web-{f}-{n}':screen(d,f,n) for d in DIRECTIONS for f in FLOWS for n in range(3)}
  for key,svg in screens.items():(out/(key+'.svg')).write_text(svg)
  (ROOT/'evidence').mkdir(exist_ok=True)
  (ROOT/'evidence'/'screens.json').write_text(json.dumps(screens))
  style='''*{box-sizing:border-box}body{margin:0;background:#f6f7f9;color:#18202a;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}header{background:#172033;color:white;padding:16px 28px}h1{font-size:24px;margin:0}main{padding:20px 28px}label{display:inline-flex;flex-direction:column;margin-right:18px;font-size:14px}select,button{font:inherit;padding:8px 12px;border:1px solid #aab7c8;border-radius:5px;background:#fff;color:#18202a;min-height:38px}a{color:#0754b9}button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #0d6efd;outline-offset:3px}.viewport{overflow:auto;border:1px solid #d9dee7;margin-top:18px;background:#fff}.viewport svg{display:block;width:1440px;height:900px}.viewport.fit svg{width:100%;height:auto}.summary{margin:14px 0}.columns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}.columns svg{display:block;width:100%;height:auto;background:#fff}.columns article{min-width:0}.columns h2{font-size:20px}.columns p{font-size:14px}figure{margin:16px 0}figcaption{font-size:14px;margin:4px 0}@media(max-width:900px){.columns{grid-template-columns:1fr}}'''
- html='''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Toolstack directions · revision 02</title><style>STYLE</style><header><h1>Toolstack / Directions · revision 02</h1></header><main><label>Direction<select id="direction"><option value="a">01 · Clear desk</option><option value="b">02 · Operator workbench</option><option value="c">03 · Guided ledger</option></select></label><label>Surface<select id="surface"><option value="web">Admin web</option><option value="shell">Desktop shell</option><option value="mac">Native Mac</option></select></label><label>Flow<select id="flow"><option value="grant">Caller access</option><option value="add">Local folder</option><option value="recover">Crash recovery</option></select></label><label>Frame<select id="step"></select></label><button id="fit">Fit to width</button><a href="overview.html">Comparison overview</a><p class="summary" id="summary"></p><div class="viewport" id="viewport"></div></main><script>const screens=SCREENS,directions=DIRECTIONS,flows=FLOWS;const $=id=>document.getElementById(id);function stages(){const old=$('step').value;$('step').replaceChildren(...flows[$('flow').value][1].map((s,i)=>new Option(s,i)));$('step').value=old||'0'}function show(){const d=$('direction').value,k=[d,$('surface').value,$('flow').value,$('step').value].join('-');$('viewport').innerHTML=screens[k];$('summary').textContent=directions[d][1]+' Tradeoff: '+directions[d][2];history.replaceState(null,'','#'+k)}for(const id of ['direction','surface','step'])$(id).onchange=show;$('flow').onchange=()=>{stages();show()};$('fit').onclick=()=>{const fit=$('viewport').classList.toggle('fit');$('fit').textContent=fit?'Show at 100%':'Fit to width'};const init=location.hash.slice(1).split('-');if(screens[init.join('-')]){$('direction').value=init[0];$('surface').value=init[1];$('flow').value=init[2];stages();$('step').value=init[3]}else stages();show();</script></html>'''
+ html='''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Toolstack directions · revision 02</title><style>STYLE</style><header><h1>Toolstack / Directions · revision 02</h1></header><main><label>Direction<select id="direction"><option value="a">01 · Clear desk</option><option value="b">02 · Operator workbench</option><option value="c">03 · Guided ledger</option></select></label><label>Flow<select id="flow"><option value="grant">Caller access</option><option value="add">Local folder</option><option value="recover">Crash recovery</option></select></label><label>Frame<select id="step"></select></label><button id="fit">Fit to width</button><a href="overview.html">Comparison overview</a><p class="summary" id="summary"></p><div class="viewport" id="viewport"></div></main><script>const screens=SCREENS,directions=DIRECTIONS,flows=FLOWS;const $=id=>document.getElementById(id);function stages(){const old=$('step').value;$('step').replaceChildren(...flows[$('flow').value][1].map((s,i)=>new Option(s,i)));$('step').value=old||'0'}function show(){const d=$('direction').value,k=[d,'web',$('flow').value,$('step').value].join('-');$('viewport').innerHTML=screens[k];$('summary').textContent=directions[d][1]+' Tradeoff: '+directions[d][2];history.replaceState(null,'','#'+k)}for(const id of ['direction','step'])$(id).onchange=show;$('flow').onchange=()=>{stages();show()};$('fit').onclick=()=>{const fit=$('viewport').classList.toggle('fit');$('fit').textContent=fit?'Show at 100%':'Fit to width'};const init=location.hash.slice(1).split('-');if(screens[init.join('-')]){$('direction').value=init[0];$('flow').value=init[2];stages();$('step').value=init[3]}else stages();show();</script></html>'''
  html=html.replace('STYLE',style).replace('SCREENS',json.dumps(screens).replace('</','<\\/')).replace('DIRECTIONS',json.dumps(DIRECTIONS)).replace('FLOWS',json.dumps(FLOWS))
  (ROOT/'gallery.html').write_text(html)
- board=f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Toolstack comparison · revision 02</title><style>{style}</style><header><h1>Toolstack / Three directions</h1></header><main><p>Recommendation: <strong>01 · Clear desk</strong> · Revision 02 · Selection pending</p><p><a href="gallery.html">Full desktop-size gallery · all 81 frames</a></p><div class="columns">'
+ board=f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Toolstack comparison · revision 02</title><style>{style}</style><header><h1>Toolstack / Three directions</h1></header><main><p>Recommendation: <strong>01 · Clear desk</strong> · Revision 02 · Selection pending</p><p><a href="gallery.html">Full desktop-size gallery · all 27 frames</a></p><div class="columns">'
  for d,(name,merit,trade) in DIRECTIONS.items():
   board+=f'<article><h2>{E(name)}</h2><p>{E(merit)}<br>Tradeoff: {E(trade)}</p>'
-  for s,f,n,label in [('web','grant',1,'Admin web · rejected policy save'),('shell','add',2,'Desktop shell · broker restart'),('mac','recover',0,'Native Mac · crashed tool')]:
-   key=f'{d}-{s}-{f}-{n}';board+=f'<figure>{screens[key]}<figcaption><a href="gallery.html#{key}">{label} ↗</a></figcaption></figure>'
+  for f,n,label in [('grant',1,'Rejected policy save'),('add',2,'Broker restart'),('recover',0,'Crashed tool')]:
+   key=f'{d}-web-{f}-{n}';board+=f'<figure>{screens[key]}<figcaption><a href="gallery.html#{key}">{label} ↗</a></figcaption></figure>'
   board+='</article>'
  board+='</div></main></html>'; (ROOT/'overview.html').write_text(board)
- print('Revision 02: 81 SVGs, self-contained gallery and comparison overview')
+ print('Revision 02: 27 SVGs, self-contained gallery and comparison overview')
 
 if __name__=='__main__':build()

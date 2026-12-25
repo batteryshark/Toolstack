@@ -18,15 +18,14 @@ with tempfile.TemporaryDirectory(prefix='toolstack-ui-') as profile:
             '--disable-component-update', '--disable-sync', '--hide-scrollbars',
             f'--user-data-dir={profile}', '--window-size=1440,900']
     for direction in 'abc':
-        for surface, flow, step in [('web','grant',1), ('shell','add',2), ('mac','recover',0)]:
-            name = f'{direction}-{surface}-{flow}-{step}'
-            result = subprocess.run(base + [f'--screenshot={captures / (name + ".png")}',
-                (ROOT / 'visuals' / (name + '.svg')).as_uri()], capture_output=True, text=True, timeout=25)
-            results.append({'frame':name, 'returncode':result.returncode,
-                            'png_exists':(captures / (name + '.png')).exists(),
-                            'stderr':result.stderr})
+        name = f'{direction}-web-grant-1'
+        result = subprocess.run(base + [f'--screenshot={captures / (name + ".png")}',
+            (ROOT / 'visuals' / (name + '.svg')).as_uri()], capture_output=True, text=True, timeout=25)
+        results.append({'frame':name, 'returncode':result.returncode,
+                        'png_exists':(captures / (name + '.png')).exists(),
+                        'stderr':result.stderr})
     # Exercise initial hash routing and JS at the gallery level, still file-only.
-    result = subprocess.run(base + ['--dump-dom', (ROOT/'gallery.html').as_uri()+'#c-mac-add-0'],
+    result = subprocess.run(base + ['--dump-dom', (ROOT/'gallery.html').as_uri()+'#c-web-add-0'],
                             capture_output=True, text=True, timeout=25)
     (ROOT/'evidence'/'gallery-dom.html').write_text(result.stdout)
     results.append({'gallery_returncode':result.returncode,
@@ -35,4 +34,4 @@ with tempfile.TemporaryDirectory(prefix='toolstack-ui-') as profile:
 (ROOT/'evidence'/'render-results.json').write_text(json.dumps(results, indent=2))
 assert all(r.get('returncode',0)==0 and r.get('png_exists',True) for r in results)
 assert results[-1]['gallery_populated']
-print('9 static PNG renders and gallery hash-route DOM check completed. Not live application checks.')
+print('3 static PNG renders and gallery hash-route DOM check completed. Not live application checks.')

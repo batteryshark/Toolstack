@@ -1,4 +1,4 @@
-"""Shared web/desktop dialog and sign-out regressions; private fake app settings."""
+"""Dialog and sign-out regressions; private fake app settings."""
 import re
 import unittest
 from unittest import mock
@@ -31,7 +31,6 @@ class SignOut(unittest.TestCase):
         self.addCleanup(self.client.close)
 
     def test_signout_form_clears_session_and_get_logout_is_not_an_action(self):
-        # desktop/app.py loads this same admin URL without a separate logout handler.
         self._login()
         cookie = self.client.cookies.get(SESSION_COOKIE)
         self.assertTrue(cookie)

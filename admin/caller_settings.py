@@ -1,4 +1,4 @@
-"""One settings snapshot and atomic mutation shared by HTML and native clients."""
+"""One settings snapshot and atomic mutation for the caller settings page."""
 import copy
 import hashlib
 import json

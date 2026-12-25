@@ -347,10 +347,10 @@ class NodSurface:
                           "**If not, reject this.** Somebody else is signed in to your admin page.",
             expires_at=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + answer_within)))
 
-    def unlocked(self, ref: str, code: str) -> str | None:
-        """The name of the trusted device that approved with `code`; None while unanswered, Unproven otherwise."""
+    def unlocked(self, ref: str, code: str) -> dict | None:
+        """The trusted device that approved with `code`; None while unanswered, Unproven otherwise."""
         decision = self._approval(ref)
-        return decision and self._check_code(decision, ref, code, self._trusted())["name"]
+        return decision and self._check_code(decision, ref, code, self._trusted())
 
     def poll(self, ref: str) -> SurfaceState:
         ref, digest = _split(ref)

@@ -2,7 +2,7 @@
 
 Signing in is enough to look, start, stop and revoke (``OPEN``). Everything else also needs an unlock: the owner
 presses Unlock and approves a Nod card on a trusted device by typing the code the page shows. It lasts ten minutes
-and is kept only in memory.
+and is kept only in memory. It ends at once when that device is no longer trusted.
 
 Two details carry the weight:
 
@@ -34,16 +34,11 @@ FIELD = "_unlock"
 OPEN = frozenset(
     [("GET", path) for path in (
         "/login", "/", "/config", "/callers/{name}/settings", "/callers/{name}/policy", "/callers/{name}/tools",
-        "/tools", "/tools/new", "/tools/add", "/tools/{tool_id}/edit", "/toolstack", "/unlock",
-        "/api/broker", "/api/callers", "/api/callers/{name}/settings", "/api/callers/{name}/policy", "/api/audit",
-        "/api/tools", "/api/tools/{tool_id}/secrets", "/api/catalog", "/api/config", "/api/secret-backend",
-        "/api/unlock")]
+        "/tools", "/tools/new", "/tools/add", "/tools/{tool_id}/edit", "/toolstack", "/unlock")]
     + [("POST", path) for path in (
         "/login", "/logout", "/unlock", "/broker/{action}", "/toolyard/tools/{tool_id}/{action}",   # start, stop, restart
-        "/callers/revoke", "/tokens/revoke", "/toolstack/check",
-        "/api/login", "/api/logout", "/api/unlock", "/api/broker/{action}", "/api/tools/{tool_id}/{action}",
-        "/api/callers/{name}/revoke", "/api/tokens/revoke")]
-    + [("DELETE", "/unlock"), ("DELETE", "/api/unlock")])
+        "/callers/revoke", "/tokens/revoke")]
+    + [("DELETE", "/unlock")])
 
 
 def is_open(app, scope) -> bool:
@@ -68,7 +63,7 @@ class _Unlock:
     ref: str
     code: str
     ends: float           # of the wait for an answer, then of the unlock
-    approved: bool = False
+    device: dict | None = None   # the one that approved it
 
 
 class Unlocks:
@@ -85,8 +80,8 @@ class Unlocks:
             if now - self._asked < PAUSE:
                 raise Refused(429, "A card was sent a moment ago. Wait a few seconds, then press Unlock again.")
             self._asked = now
-            replaced = [u for u in self._by_key.values() if not u.approved]
-            self._by_key = {key: u for key, u in self._by_key.items() if u.approved and u.ends > now}
+            replaced = [u for u in self._by_key.values() if u.device is None]
+            self._by_key = {key: u for key, u in self._by_key.items() if u.device and u.ends > now}
         code = f"{secrets.randbelow(10 ** 4):04d}"
         try:
             if surface is None:
@@ -105,13 +100,13 @@ class Unlocks:
             self._by_key[key] = _Unlock(session, ref, code, monotonic() + ANSWER_WITHIN)
         return {"key": key, "code": code, "state": "waiting"}
 
-    def look(self, key: str, session: str, surface) -> tuple[dict, tuple | None]:
+    def look(self, key: str, session: str, surface, trusted: list[dict]) -> tuple[dict, tuple | None]:
         """The state for whoever holds ``key``, and the audit event if the card was just answered."""
         unlock = self._get(key, session)
         if unlock is None:
             return {"state": "locked"}, None
         event = None
-        if not unlock.approved:
+        if unlock.device is None:
             try:
                 device = surface.unlocked(unlock.ref, unlock.code) if surface else None
             except OSError:
@@ -122,14 +117,21 @@ class Unlocks:
             if device is None:
                 return {"state": "waiting"}, None
             with self._lock:
-                if not unlock.approved:
-                    unlock.approved, unlock.ends = True, monotonic() + SECONDS
-                    event = ("unlocked", {"device": device})
+                if unlock.device is None:
+                    unlock.device, unlock.ends = device, monotonic() + SECONDS
+                    event = ("unlocked", {"device": device["name"]})
+        if not self.allows(key, session, trusted):
+            return {"state": "locked", "why": "Locked: the device that approved is no longer trusted."}, event
         return {"state": "unlocked", "left": int(unlock.ends - monotonic())}, event
 
-    def allows(self, key: str, session: str) -> bool:
+    def allows(self, key: str, session: str, trusted: list[dict]) -> bool:
         unlock = self._get(key, session)
-        return unlock is not None and unlock.approved
+        if unlock is None or unlock.device is None:
+            return False
+        if unlock.device not in trusted:
+            self.end(key, session)   # for good, even if the device is trusted again
+            return False
+        return True
 
     def end(self, key: str, session: str) -> _Unlock | None:
         with self._lock:

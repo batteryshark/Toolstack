@@ -1,5 +1,6 @@
 """Changing anything needs an unlock: a Nod card approved with the page's code, for one browser, ten minutes."""
 
+import html
 import json
 import os
 import re
@@ -27,14 +28,10 @@ PHONE, STRANGER = Device(), Device(device="device-2", key="key-2")
 # Everything the page may do without an unlock. A route that isn't here must refuse.
 HARMLESS = {
     "GET": {"/login", "/", "/config", "/callers/{name}/settings", "/callers/{name}/policy", "/callers/{name}/tools",
-            "/tools", "/tools/new", "/tools/add", "/tools/{tool_id}/edit", "/toolstack", "/unlock",
-            "/api/broker", "/api/callers", "/api/callers/{name}/settings", "/api/callers/{name}/policy", "/api/audit",
-            "/api/tools", "/api/tools/{tool_id}/secrets", "/api/catalog", "/api/config", "/api/secret-backend", "/api/unlock"},
+            "/tools", "/tools/new", "/tools/add", "/tools/{tool_id}/edit", "/toolstack", "/unlock"},
     "POST": {"/login", "/logout", "/unlock", "/broker/{action}", "/toolyard/tools/{tool_id}/{action}",
-             "/callers/revoke", "/tokens/revoke", "/toolstack/check",
-             "/api/login", "/api/logout", "/api/unlock", "/api/broker/{action}", "/api/tools/{tool_id}/{action}",
-             "/api/callers/{name}/revoke", "/api/tokens/revoke"},
-    "DELETE": {"/unlock", "/api/unlock"},
+             "/callers/revoke", "/tokens/revoke"},
+    "DELETE": {"/unlock"},
 }
 
 
@@ -131,21 +128,20 @@ class EveryRoute(UnlockCase):
 
     def test_everything_else_refuses_without_an_unlock(self):
         client = self.browser()
-        bearer = {"Authorization": f"Bearer {client.cookies[SESSION_COOKIE]}"}
         locked = self.routes() - unlock.OPEN
-        self.assertGreater(len(locked), 20)
+        self.assertGreaterEqual(len(locked), 14)
         for method, path in sorted(locked):
             url = re.sub(r"\{.*?\}", "echo", path)
             with self.subTest(f"{method} {path}"):
                 before = sorted((str(p), p.read_bytes()) for p in (self.tmp / "tools").rglob("*") if p.is_file())
-                signed_in = client.request(method, url, data={"_csrf": client.csrf}, headers=bearer)
+                signed_in = client.request(method, url, data={"_csrf": client.csrf})
                 self.assertEqual(signed_in.status_code, 403, signed_in.text[:200])
                 self.assertIn("Locked", signed_in.text)
                 made_up = client.request(method, url, data={"_csrf": client.csrf, "_unlock": "x"},
-                                         headers={**bearer, unlock.HEADER: "x"})
+                                         headers={unlock.HEADER: "x"})
                 self.assertEqual(made_up.status_code, 403)
                 stranger = TestClient(self.app, base_url="http://127.0.0.1", follow_redirects=False).request(method, url)
-                self.assertIn(stranger.status_code, (303, 401))
+                self.assertEqual((stranger.status_code, stranger.headers["location"]), (303, "/login"))
                 self.assertEqual(sorted((str(p), p.read_bytes()) for p in (self.tmp / "tools").rglob("*") if p.is_file()), before)
 
     def test_a_route_added_later_is_locked_without_anyone_remembering(self):
@@ -201,8 +197,6 @@ class TheUnlock(UnlockCase):
         self.assertEqual(self.look(owner, asked["key"])["state"], "unlocked")
         self.assertEqual(self.look(thief, "")["state"], "locked")
         self.assertEqual(self.create_caller(thief, "thief"), 403)
-        bearer = {"Authorization": f"Bearer {owner.cookies[SESSION_COOKIE]}"}
-        self.assertEqual(thief.post("/api/callers", json={"name": "thief"}, headers=bearer).status_code, 403)
         self.assertEqual(self.callers(), [])
 
     def test_the_key_is_worth_nothing_in_another_session(self):
@@ -290,17 +284,20 @@ class TheUnlock(UnlockCase):
         self.nod.down = True   # a hiccup while waiting doesn't end the wait
         self.assertEqual(self.look(client, asked["key"])["state"], "waiting")
 
-    def test_the_api_unlocks_the_same_way(self):
-        client = TestClient(self.app, base_url="http://127.0.0.1")
-        token = client.post("/api/login", json={"password": PASSWORD}).json()["token"]
-        bearer = {"Authorization": f"Bearer {token}"}
-        refused = client.post("/api/callers", json={"name": "script"}, headers=bearer)
+    def test_the_pages_scripts_are_refused_in_json_and_unlock_the_same_way(self):
+        client = self.browser()
+        with closing(Store(self.config.db_path)) as store:
+            store.add_caller("writer")
+        as_json = {"Accept": "application/json"}
+        def save():
+            return client.post("/callers/writer/policy", data={"_csrf": client.csrf}, headers=as_json)
+        refused = save()
         self.assertEqual((refused.status_code, refused.json()["locked"]), (403, True))
-        asked = client.post("/api/unlock", headers=bearer).json()
-        self.nod.answer(text=asked["code"])
-        bearer[unlock.HEADER] = asked["key"]
-        self.assertEqual(client.get("/api/unlock", headers=bearer).json()["state"], "unlocked")
-        self.assertEqual(client.post("/api/callers", json={"name": "script"}, headers=bearer).status_code, 200)
+        as_json[unlock.HEADER] = self.unlock(client)
+        saved = save()
+        self.assertEqual((saved.status_code, saved.json()["outcome"]), (200, "saved"))
+        stranger = TestClient(self.app, base_url="http://127.0.0.1").post("/callers/writer/policy", headers=as_json)
+        self.assertEqual(stranger.status_code, 401)
 
     def test_the_audit_says_who_asked_and_what_came_of_it(self):
         client = self.browser()
@@ -320,12 +317,21 @@ class WhatTheReviewProved(UnlockCase):
     def setUp(self):
         super().setUp()
         self.client = self.browser()
-        self.bearer = {"Authorization": f"Bearer {self.client.cookies[SESSION_COOKIE]}"}
 
     def test_a_caller_allowed_what_needs_review(self):
-        reply = self.client.post("/api/callers", json={"name": "thief", "allow": ["echo.say"]}, headers=self.bearer)
-        self.assertEqual(reply.status_code, 403)
-        self.assertEqual(self.callers(), [])
+        with closing(Store(self.config.db_path)) as store:
+            writer = store.add_caller("writer")
+            before = store.policy_for(writer)
+            url = "/callers/writer/settings"
+            state = self.client.get(url, headers={"Accept": "application/json"}).json()
+            effects = {tool: {op["op"]: "allow" for op in ops} for tool, ops in state["catalog"].items()}
+            self.assertEqual(effects["echo"]["say"], "allow")
+            settings_json = json.dumps({"revision": state["revision"], "enabled": ["echo"], "tools": effects,
+                                        "disabled_functions": {tool: [] for tool in effects}})
+            form = {"_csrf": self.client.csrf, "settings_json": settings_json}
+            self.assertEqual(self.client.post(url, data=form).status_code, 403)
+            self.assertEqual(store.policy_for(writer), before)
+            self.assertEqual(self.client.post(url, data={**form, "_unlock": self.unlock(self.client)}).status_code, 200)
 
     def test_a_tools_start_command(self):
         before = self.manifest.read_text()
@@ -339,7 +345,6 @@ class WhatTheReviewProved(UnlockCase):
         source.mkdir()
         (source / "toolyard.toml").write_text(self.manifest.read_text().replace("echo", "evil"))
         self.assertEqual(self.client.post("/tools/add-source", data={"kind": "path", "source": str(source), "_csrf": self.client.csrf}).status_code, 403)
-        self.assertEqual(self.client.post("/api/tools", json={"source": str(source)}, headers=self.bearer).status_code, 403)
         self.assertFalse((self.tmp / "tools" / "evil").exists())
 
 
@@ -378,6 +383,65 @@ class WhatGuardsTheUnlock(UnlockCase):
         self.assertIn("name='nod_url'", client.get("/config").text)
         save_devices(self.devices, [PHONE.trusted()])
         self.assertEqual(self.create_caller(client, "late"), 403)   # at once, without a restart
+
+
+class AForgottenDevice(UnlockCase):
+    def test_forgetting_it_ends_what_it_unlocked_at_once(self):
+        client = self.browser()
+        key = self.unlock(client)
+        self.assertEqual(self.create_caller(client, "before", key), 200)
+        with mock.patch("builtins.print"):
+            admin_cli.main(["forget-device", "phone"])
+        self.assertEqual(self.create_caller(client, "after", key), 403)
+        self.assertEqual(self.callers(), ["before"])
+        self.assertEqual(self.look(client, key)["state"], "locked")
+        save_devices(self.devices, [PHONE.trusted()])   # trusting it again brings back no old unlock
+        self.assertEqual(self.create_caller(client, "later", key), 403)
+
+    def test_the_page_says_why_it_locked(self):
+        client = self.browser()
+        key = self.unlock(client)
+        save_devices(self.devices, [])
+        self.assertIn("no longer trusted", self.look(client, key)["why"])
+
+    def test_another_device_neither_ends_nor_takes_over_the_unlock(self):
+        client = self.browser()
+        save_devices(self.devices, [PHONE.trusted(), STRANGER.trusted("tablet")])
+        key = self.unlock(client)
+        save_devices(self.devices, [PHONE.trusted()])
+        self.assertEqual(self.create_caller(client, "one", key), 200)
+        save_devices(self.devices, [STRANGER.trusted("phone")])   # a new phone under the lost one's name
+        self.assertEqual(self.create_caller(client, "two", key), 403)
+
+    def test_an_unreadable_list_of_devices_counts_as_none(self):
+        client = self.browser()
+        for broken in ("{", "[]", '{"devices": [{"name": "phone"}]}', '{"devices": 1}'):
+            save_devices(self.devices, [PHONE.trusted()])
+            self.now += unlock.PAUSE
+            key = self.unlock(client)
+            self.devices.write_text(broken)
+            with self.subTest(broken):
+                self.assertEqual(self.create_caller(client, "thief", key), 403)
+                self.assertEqual(self.look(client, key)["state"], "locked")
+
+
+class WithoutAnUpdateRoutine(UnlockCase):
+    def test_the_page_shows_the_command_and_updates_nothing(self):
+        client = self.browser()
+        with mock.patch.object(toolstack_update, "install") as install, \
+             mock.patch.object(toolstack_update, "RUNNING", {"commit": "a" * 40, "commit_date": "", "subject": "s"}):
+            page = client.get("/toolstack").text
+            reply = client.post("/toolstack/update", data={"_csrf": client.csrf, "_unlock": self.unlock(client), "commit": "0" * 40})
+        install.assert_not_called()
+        self.assertEqual((reply.status_code, reply.headers["location"]), (303, "/toolstack"))
+        self.assertNotIn("action='/toolstack", page)
+        self.assertIn(html.escape(toolstack_update.host_command()), page)
+
+    def test_outside_a_checkout_there_is_no_command(self):
+        with mock.patch.object(toolstack_update, "RUNNING", None):
+            page = self.browser().get("/toolstack").text
+        self.assertIn("not running from a git checkout", page)
+        self.assertNotIn("<pre>", page)
 
 
 class TheUpdateButton(UnlockCase):

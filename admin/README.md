@@ -54,7 +54,7 @@ by binding a public interface.
 
 Signing in lets you look, start, stop, restart and revoke. Everything else needs an unlock: press **Unlock**, then
 approve the card in Nod by typing the code the page shows. The page stays open for changes for 10 minutes, until
-you press **Lock now**, sign out, or the panel restarts.
+you press **Lock now**, sign out, or the panel restarts. Forgetting the device that approved ends it at once.
 
 - **One check in front of every route.** `OPEN` in `unlock.py` lists what is free; a route that isn't on it is locked.
 - **A stolen session cookie isn't enough.** The unlock is a random key only the browser that asked receives. It is
@@ -67,10 +67,6 @@ you press **Lock now**, sign out, or the panel restarts.
   `python3 -m admin set-nod URL [--channel ID]`, `trust-device`, `forget-device`.
 - **If Nod is down,** the page stays locked. `brokerctl` and the commands above still work on the host.
 
-The JSON API has the same check. `POST /api/unlock` with the bearer token sends the card and returns `key` and
-`code`; `GET /api/unlock` says `waiting`, `unlocked` or `locked`; send the key as `X-Toolstack-Unlock` with it and
-with every change. A locked call answers 403 with `"locked": true`.
-
 It doesn't protect against a program running as the service account, or one that can read your browser's data.
 
 ## Security
@@ -81,7 +77,7 @@ It doesn't protect against a program running as the service account, or one that
 - Fail-closed auth: with no password set, the server refuses to start. Scrypt
   password + HMAC-signed session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` when
   `TOOLSTACK_ADMIN_SECURE_COOKIE=1`) + a session-bound **CSRF** token on every POST.
-- Login is rate-limited (per-IP + global lockout, shared by the HTML and JSON login) and
+- Login is rate-limited (per-IP + global lockout) and
   failed attempts are audited (`admin.login_failed` with the IP + attempted username, never
   the password).
 - Secrets stay off the browser: the nod token is **write-only / masked**, and tool
@@ -103,6 +99,7 @@ It doesn't protect against a program running as the service account, or one that
   `assets` (CSS/JS), and one module each for `login`, `dashboard`, `config`, `tools`,
   and `callers`. `views/__init__.py` re-exports the public surface.
 - `unlock.py`: what needs an unlock, and who has one.
+- `toolstack_update.py`: the commit the panel runs, the host's update routine, and the command to update by hand.
 - `auth.py`: scrypt password, HMAC session, CSRF tokens (all stdlib).
 - `supervisor.py`: broker process lifecycle (posix_spawn / killpg / `/v1/health`).
 - `broker_config.py`: the `BrokerRunConfig` the broker is started from (→ env).
@@ -135,20 +132,15 @@ full-replacement policy semantics are unchanged.
 
 Public `GET /v1/health` returns `status: ok` and optionally a random opaque
 `catalog_observation_id` only: no fingerprint, tool names, paths or secret blocks.
-Authenticated `GET /api/catalog` returns `{status: verified, observation_id: <opaque hex>,
-tool_ids: [...]}` from the same fingerprint-verified Registry snapshot, including
-zero-operation tools, or `{status: unknown}`. An empty list is a valid global
-observation but verifies no target. Missing, legacy or malformed membership means
-target unknown. Each row/target needs membership in that same receipt;
-`/api/tools` discovery is independent and is not registration proof.
+The tools page compares it with the fingerprint-verified Registry snapshot, including
+zero-operation tools: a row says Catalog verified only if the tool is in that same
+snapshot, otherwise Registration unknown. Finding a tool on disk is not registration proof.
 
 Files added, tool Start, and broker registration are separate explicit stages.
 Adding never starts a tool or grants authority automatically, and removing one clears every
 caller's permissions for it. Registration proves
-neither process liveness nor health. `DELETE /api/tools/{id}` returns
-`{removed: id, deleted: false}` for external unregister/files retained and
-`deleted: true` for managed-folder deletion. Missing deletion metadata leaves the
-filesystem outcome unknown; other duplicate sources may still discover the tool.
+neither process liveness nor health. Remove says whether it deleted a managed folder
+or only unregistered an external one; other duplicate sources may still discover the tool.
 
 OpenAPI imports store authentication in each operation's operator-owned `headers`
 and `allowed_secrets`. The tool editor exposes those fields and an optional
@@ -189,28 +181,24 @@ ordinary Store opening never relabels active work. NEW-destination restore revok
 ALL tokens, clears ALL policies and rotates UUID, never overwrites source or replays.
 Keep restored authority revoked until external/post-snapshot history is reconciled;
 never blindly replay queues. Seven-day pruning preserves tombstones, not secure
-erasure. Native canonical fixture/status adoption is implemented, not full web parity proof.
+erasure.
 
 Password reset rotates the session generation atomically. Running admin instances
-reject old browser cookies and bearer tokens on their next request, without a
-restart. An already-authorized in-flight action is not cancelled by reset.
+reject old session cookies on their next request, without a restart. An already-authorized in-flight action is not cancelled by reset.
 
-Browser sign-out and `POST /api/logout` revoke the presented session on the server.
+Sign-out revokes the presented session on the server.
 Sessions have independent random identifiers; revocations persist until expiry.
 At the bounded revocation capacity, the signing generation rotates to invalidate
 all sessions. Upgrading from the older session format requires signing in again.
-The native app calls logout before discarding its client token; an unreachable
-server cannot confirm revocation. Accepted HTTP hosts are localhost, loopback
-addresses, and the configured admin host.
+Accepted HTTP hosts are localhost, loopback addresses, and the configured admin host.
 
-`GET /api/audit` includes request metadata only, never stored action arguments or
-result payloads. Correlation identifiers remain available to native clients.
+The dashboard shows request metadata only, never stored action arguments or result payloads.
 
 Configuration audit records changed schema field names, never values, tokens,
 paths or destinations. An intent audit must succeed before saving. If completion
 auditing fails after saving, the operation fails with an explicit already-saved
 error; verify before retrying. Authenticated host administrators can delete the
-local audit (HTML also requires session-bound CSRF). Deletion leaves a new
+local audit. Deletion leaves a new
 `audit_cleared` marker where storage succeeds, but is not secure erasure or
 tamper-proof evidence. A marker-write failure cannot undo the deletion.
 
@@ -219,13 +207,9 @@ off-loop worker with immediate busy rejection, not an unbounded job queue.
 Cancelling a request does not free admission until its actual work ends.
 No automatic replay or cancellation of already-running external actions is implied.
 
-Native/API contract fixtures live in `admin/tests/fixtures/native_api.json`.
-Backend identity uses `plugin`, not `name`; unknown secret inspection is
-`status: UNKNOWN` with `provisioned: null`. Liveness is distinct from recorded
-running intent and from health; no health probe means health is unknown, not
-healthy. Failed liveness inspection is nullable/unknown. Native strict decoders
-adopt these contracts. Old API secret-value provisioning returns 410 and
-does not parse or store values; provisioning is host-side only.
+Liveness is distinct from recorded running intent and from health; no health probe
+means health is unknown, not healthy. A failed liveness inspection is unknown.
+Secret values are provisioned on the host only.
 
 Lifecycle mutations require the integrated runner `state_lock` across the
 complete load/mutate/save operation. Missing lock support fails closed. A newly

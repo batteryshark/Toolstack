@@ -1,4 +1,4 @@
-"""Unified caller settings surface; shared by the browser and desktop shell."""
+"""Unified caller settings surface."""
 import json
 
 from .layout import esc, page

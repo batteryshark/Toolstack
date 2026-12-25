@@ -1,4 +1,4 @@
-"""One ownership-sensitive remove operation for HTML and JSON adapters."""
+"""Remove a tool: delete a managed folder, or only unregister an external one."""
 from dataclasses import replace
 from pathlib import Path
 

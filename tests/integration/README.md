@@ -40,8 +40,8 @@ host isolation. The supported target is dedicated-VM trusted tools with external
 agents; no VM, installation or deployment is tested here. Broker restart and
 persisted policy are covered. Full admin HTTP/login restart and persisted admin
 configuration are now covered through a real admin child, fake-password login,
-authenticated JSON and HTML config saves, API-owned broker start/stop, admin
-stop/restart and fresh login. An external tool directory must survive both saves
+a config save, broker start/stop from the page, admin
+stop/restart and fresh login. An external tool directory must survive the save
 and restart; policies/grants and tool discoverability persist. The broker is
 stopped/reaped through its owning admin before admin restart; this does not test
 adoption of an orphan broker. The running fixture tool keeps its identity.

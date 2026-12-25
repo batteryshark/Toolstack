@@ -1,6 +1,5 @@
 """Fake-only contracts for session, lifecycle and worker admission repairs."""
 import asyncio
-import json
 import os
 import threading
 import unittest
@@ -125,12 +124,13 @@ class Lifecycle(unittest.TestCase):
                 runner_state_lock()
 
 
-class NativeLiveness(unittest.TestCase):
+class Liveness(unittest.TestCase):
     def test_recorded_state_is_not_health_evidence(self):
-        fixture = json.loads((Path(__file__).parent / "fixtures/native_api.json").read_text())
+        states = [(True, True, "running", "unknown"), (True, False, "crashed", "stopped"),
+                  (False, False, "stopped", "stopped"), (True, None, "unknown", "unknown")]
         definition = SimpleNamespace(id="fake", type="api", port=9999, path=Path("/fake"), secrets=[])
         running = RunningTool("fake", 9999, "process", "fake")
-        for expected in fixture["tool_states"]:
+        for expected in (dict(zip(("running", "alive", "state", "health"), row)) for row in states):
             record = {"fake": asdict(running)} if expected["running"] else {}
             runner = mock.Mock()
             if expected["alive"] is None:
