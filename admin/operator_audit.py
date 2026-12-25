@@ -1,4 +1,5 @@
 """Bounded metadata only. The host operator can delete this local audit."""
+import shutil
 from dataclasses import asdict
 
 from broker import operations
@@ -21,6 +22,17 @@ def save_config(current, updated, user):
             operations.record_admin_event(store, user, "config_changed", {"fields": fields})
         except Exception:
             raise AppliedAuditError("Configuration saved but completion audit failed; verify before retrying") from None
+
+
+def tool_added(config, tool, user):
+    """A tool just copied in starts with no permissions, even if an earlier one with its id left some behind."""
+    try:
+        with open_store(config) as store:
+            operations.forget_tool(store, tool["id"], user, surface=config.build_surface())
+            operations.record_admin_event(store, user, "tool_created", {"tool": tool["id"], "dir": tool["path"]})
+    except BaseException:
+        shutil.rmtree(tool["path"], ignore_errors=True)
+        raise
 
 
 def clear_audit(config, user):

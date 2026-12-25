@@ -689,6 +689,8 @@ def create_app() -> FastAPI:
             return HTMLResponse(views.tool_editor_view(
                 user=user, csrf=csrf_for(request), backend=settings.sps_info(), mode="new", tool=tool,
                 dir_value=dir_path, error="; ".join(errors)))
+        with open_store(config) as store:  # an earlier tool with this id may have left permissions behind
+            operations.forget_tool(store, tool["id"], user, surface=config.build_surface())
         tool_authoring.write(dir_path, tool, confirm_secret_items=data.get("confirm_secret_items") == "1")
         norm_dir = str(Path(dir_path))  # normalize so the later removable check matches
         if norm_dir not in config.tool_dirs:
@@ -808,12 +810,11 @@ def create_app() -> FastAPI:
             else:
                 tool = await work.run(tool_sources.add_from_path, src_val, config.tools_root, existing_ids,
                                       confirm_secret_items=data.get("confirm_secret_items") == "1")
+            operator_audit.tool_added(config, tool, user)
         except tool_sources.NoManifest:
             return again("No toolyard.toml at that location; use “Author a tool” to create one.")
         except ValueError as exc:
             return again(str(exc))
-        with open_store(config) as store:
-            operations.record_admin_event(store, user, "tool_created", {"tool": tool["id"], "dir": tool["path"]})
         tools, error = safe_list_tools(config)
         return HTMLResponse(views.tools_view(user=user, csrf=csrf_for(request),
             tools=[t for t in tools if t['id'] == tool['id']], tools_root=config.tools_root,

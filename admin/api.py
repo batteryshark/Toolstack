@@ -342,12 +342,11 @@ def add_api_routes(app: FastAPI, guard) -> None:
             else:
                 tool = await work.run(tool_sources.add_from_path, source, config.tools_root, existing,
                                       confirm_secret_items=data.get("confirm_secret_items") is True)
+            operator_audit.tool_added(config, tool, user)
         except tool_sources.NoManifest:
             raise HTTPException(status_code=422, detail="no toolyard.toml at that location; author one to add it")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        with open_store(config) as store:
-            operations.record_admin_event(store, user, "tool_created", {"tool": tool["id"], "dir": tool["path"]})
         return tool
 
     @app.post("/api/tools/parse-openapi")

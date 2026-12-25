@@ -396,6 +396,42 @@ class AdminApp(unittest.TestCase):
                 r = self.client.post(path, data={"_csrf": csrf, "commit": "0" * 40})
                 self.assertIn("TOOLSTACK_PANEL_UPDATES=off", r.text)
 
+    def test_an_added_tool_starts_without_an_earlier_ones_permissions(self):
+        # The earlier tool's folder was deleted by hand, so nothing cleared its permissions then.
+        self._login()
+        csrf = _csrf(self.client.get("/").text)
+        api = {"Authorization": f"Bearer {self.client.post('/api/login', json={'password': PASSWORD}).json()['token']}"}
+        self.client.post("/callers", data={"name": "writer", "_csrf": csrf})
+        store = self._store()
+        writer = store.caller_by_name("writer")["id"]
+        old = {"tools": {"weather": {"today": "allow"}, "echo": {"say": "allow"}}, "enabled": ["weather", "echo"]}
+        src = Path(self.tmp, "src-weather")
+        src.mkdir()
+        (src / "toolyard.toml").write_text(self._src_manifest("v1", ["today"]), encoding="utf-8")
+        code = Path(self.tmp, "code")
+        code.mkdir()
+        manifest = {"id": "weather", "type": "api", "command": "x", "port": 4700,
+                    "operations": [{"name": "today", "risk": "read", "args": []}], "secrets": []}
+        ways = {
+            "folder": lambda: self.client.post("/tools/add-source", data={"kind": "path", "source": str(src), "_csrf": csrf}),
+            "api": lambda: self.client.post("/api/tools", json={"source": str(src)}, headers=api),
+            "api manifest": lambda: self.client.post("/api/tools", json={"source": str(code), "manifest": manifest}, headers=api),
+            "author": lambda: self.client.post("/tools/new", data={"dir": str(code), "tool_json": json.dumps(manifest), "_csrf": csrf}),
+        }
+        for way, add in ways.items():
+            with self.subTest(way):
+                store.set_policy(writer, old)
+                self.assertEqual(add().status_code, 200)
+                self.assertIn("weather", self.client.get("/tools").text)
+                self.assertEqual(store.policy_for(writer), {"tools": {"echo": {"say": "allow"}}, "enabled": ["echo"]})
+                # Updating or editing it keeps what it has been given since.
+                if way == "folder":
+                    store.set_policy(writer, old)
+                    self.client.post("/tools/weather/update-source", data={"_csrf": csrf})
+                    self.client.post("/tools/weather/edit", data={"_csrf": csrf, "tool_json": json.dumps(manifest)})
+                    self.assertEqual(store.policy_for(writer), old)
+                shutil.rmtree(Path(self.tmp, "tools", "weather"), ignore_errors=True)
+
     def test_add_from_folder_without_manifest_guides_to_author(self):
         self._login()
         csrf = _csrf(self.client.get("/").text)

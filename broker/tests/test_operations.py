@@ -5,11 +5,11 @@ caller can choose how to surface it."""
 
 import unittest
 
-from broker import operations
+from broker import approval, operations, request_lifecycle as lifecycle
 from broker.identity import authenticate, hash_token
 from broker.store import Store
 
-from .support import FakeSurface
+from .support import FakeSurface, make_ctx, seed_caller
 
 
 class Operations(unittest.TestCase):
@@ -169,6 +169,20 @@ class Operations(unittest.TestCase):
         self.assertEqual(self.store.request(rid)["status"], "expired")
         self.assertEqual(self.store.approval_for_request(rid)["status"], "cancelled")
         self.assertIn("ref-1", surface.cancelled)
+
+    def test_forgetting_a_tool_takes_back_its_own_cards_and_leaves_the_others_working(self):
+        surface = FakeSurface()
+        ctx = make_ctx({"notes": {"add": "write"}, "mail": {"send": "write"}}, surface=surface)
+        self.addCleanup(ctx.store.close)
+        caller = authenticate(ctx.store, f"Bearer {seed_caller(ctx.store, review=['notes.add', 'mail.send'])}")
+        gone = lifecycle.submit(ctx, caller, "notes", "add", {}, "corr-1").request_id
+        kept = lifecycle.submit(ctx, caller, "mail", "send", {}, "corr-2").request_id
+        operations.forget_tool(ctx.store, "notes", "op", surface=surface)
+        self.assertEqual(surface.cancelled, [f"ref-{gone}"])
+        surface.set(approval.APPROVED, "owner")
+        self.assertEqual(lifecycle.resolve_request(ctx, gone).status, lifecycle.EXPIRED)
+        self.assertEqual(lifecycle.resolve_request(ctx, kept).status, lifecycle.OK)
+        self.assertEqual([call[0] for call in ctx.runtime.calls], ["mail"])
 
     def test_revoke_caller_with_no_pending_approvals_is_clean(self):
         operations.create_caller(self.store, "hermes", None, None, "op")
