@@ -89,14 +89,16 @@ def devices_file(db_path: str) -> Path:
 
 
 def load_devices(path: Path) -> list[dict]:
+    fields = {"name", "user_id", "device_id", "key_id", "public_key"}
     try:
         devices = json.loads(path.read_text(encoding="utf-8"))["devices"]
+        if all(set(d) == fields and all(isinstance(v, str) for v in d.values()) for d in devices):
+            return devices
     except FileNotFoundError:
         return []
-    fields = {"name", "user_id", "device_id", "key_id", "public_key"}
-    if not all(set(d) == fields and all(isinstance(v, str) for v in d.values()) for d in devices):
-        raise ValueError("the trusted devices file is malformed")
-    return devices
+    except (KeyError, TypeError, AttributeError):
+        pass
+    raise ValueError("the trusted devices file is malformed")
 
 
 def save_devices(path: Path, devices: list[dict]) -> None:

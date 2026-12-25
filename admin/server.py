@@ -69,21 +69,23 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def changes_need_an_unlock(request: Request, call_next):
         refusal = None
-        if not unlock.is_open(app, request.scope) and broker_config.load().unlock_needed():
-            refusal = await locked(request)
+        if not unlock.is_open(app, request.scope):
+            config = broker_config.load()
+            if config.unlock_needed():
+                refusal = await locked(request, config)
         response = refusal or await call_next(request)
         # Another port of this host name is the same site to a browser, so its frame of this page is signed in.
         response.headers["X-Frame-Options"] = "DENY"
         return response
 
-    async def locked(request: Request):
+    async def locked(request: Request, config):
         """None if this request carries its session's unlock, else the refusal."""
         as_json = request.headers.get("accept") == "application/json"
         user = current_user(request)
         if not user:
             return JSONResponse({"detail": "unauthorized"}, status_code=401) if as_json else redirect("/login")
         key = request.headers.get(unlock.HEADER) or (await read_form(request)).get(unlock.FIELD, "")
-        if unlocks.allows(key, session_value(request)):
+        if unlocks.allows(key, session_value(request), config.trusted_devices()):
             return None
         if not as_json:
             return HTMLResponse(views.locked_view(user=user, csrf=csrf_for(request)), status_code=403)
@@ -324,7 +326,7 @@ def create_app() -> FastAPI:
         if not config.unlock_needed():
             return answer({"state": "off"})
         state, event = await run_in_threadpool(unlocks.look, request.headers.get(unlock.HEADER, ""),
-                                               session_value(request), config.build_surface())
+                                               session_value(request), config.build_surface(), config.trusted_devices())
         if event:
             record(config, user, *event)
         return answer(state)
@@ -334,7 +336,7 @@ def create_app() -> FastAPI:
         # Needs no CSRF token: only whoever holds the key can end it, and another site can't send the header.
         ended = unlocks.end(request.headers.get(unlock.HEADER, ""), session_value(request))
         surface = broker_config.load().build_surface()
-        if ended and not ended.approved and surface:
+        if ended and ended.device is None and surface:
             await run_in_threadpool(surface.cancel, ended.ref)
         return answer({"state": "locked"})
 

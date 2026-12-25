@@ -465,7 +465,7 @@ class NodSurfaceHTTP(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.surface.unlocked(ref, "4821")
         _FakeNod.decision = _resolved_view("approve_with_text", text="4821")
-        self.assertEqual(self.surface.unlocked(ref, "4821"), "phone")
+        self.assertEqual(self.surface.unlocked(ref, "4821")["name"], "phone")
         save_devices(self.devices, [])
         with self.assertRaises(NoTrustedDevice):
             self.surface.ask_unlock("4821", 600, 300)

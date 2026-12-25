@@ -54,7 +54,7 @@ by binding a public interface.
 
 Signing in lets you look, start, stop, restart and revoke. Everything else needs an unlock: press **Unlock**, then
 approve the card in Nod by typing the code the page shows. The page stays open for changes for 10 minutes, until
-you press **Lock now**, sign out, or the panel restarts.
+you press **Lock now**, sign out, or the panel restarts. Forgetting the device that approved ends it at once.
 
 - **One check in front of every route.** `OPEN` in `unlock.py` lists what is free; a route that isn't on it is locked.
 - **A stolen session cookie isn't enough.** The unlock is a random key only the browser that asked receives. It is

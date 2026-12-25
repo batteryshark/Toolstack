@@ -121,6 +121,14 @@ class BrokerRunConfig:
             return False
         return True
 
+    def trusted_devices(self) -> list[dict]:
+        """The devices whose approvals count right now. A list that can't be read trusts none."""
+        from broker.nod_signature import devices_file, load_devices
+        try:
+            return load_devices(devices_file(self.db_path))
+        except (OSError, ValueError):
+            return []
+
     def masked(self) -> dict:
         """A dict safe to render in the browser: the nod token is never echoed,
         only its presence ('set' / 'not set')."""

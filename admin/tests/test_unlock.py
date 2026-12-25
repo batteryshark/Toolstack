@@ -384,6 +384,46 @@ class WhatGuardsTheUnlock(UnlockCase):
         self.assertEqual(self.create_caller(client, "late"), 403)   # at once, without a restart
 
 
+class AForgottenDevice(UnlockCase):
+    def test_forgetting_it_ends_what_it_unlocked_at_once(self):
+        client = self.browser()
+        key = self.unlock(client)
+        self.assertEqual(self.create_caller(client, "before", key), 200)
+        with mock.patch("builtins.print"):
+            admin_cli.main(["forget-device", "phone"])
+        self.assertEqual(self.create_caller(client, "after", key), 403)
+        self.assertEqual(self.callers(), ["before"])
+        self.assertEqual(self.look(client, key)["state"], "locked")
+        save_devices(self.devices, [PHONE.trusted()])   # trusting it again brings back no old unlock
+        self.assertEqual(self.create_caller(client, "later", key), 403)
+
+    def test_the_page_says_why_it_locked(self):
+        client = self.browser()
+        key = self.unlock(client)
+        save_devices(self.devices, [])
+        self.assertIn("no longer trusted", self.look(client, key)["why"])
+
+    def test_another_device_neither_ends_nor_takes_over_the_unlock(self):
+        client = self.browser()
+        save_devices(self.devices, [PHONE.trusted(), STRANGER.trusted("tablet")])
+        key = self.unlock(client)
+        save_devices(self.devices, [PHONE.trusted()])
+        self.assertEqual(self.create_caller(client, "one", key), 200)
+        save_devices(self.devices, [STRANGER.trusted("phone")])   # a new phone under the lost one's name
+        self.assertEqual(self.create_caller(client, "two", key), 403)
+
+    def test_an_unreadable_list_of_devices_counts_as_none(self):
+        client = self.browser()
+        for broken in ("{", "[]", '{"devices": [{"name": "phone"}]}', '{"devices": 1}'):
+            save_devices(self.devices, [PHONE.trusted()])
+            self.now += unlock.PAUSE
+            key = self.unlock(client)
+            self.devices.write_text(broken)
+            with self.subTest(broken):
+                self.assertEqual(self.create_caller(client, "thief", key), 403)
+                self.assertEqual(self.look(client, key)["state"], "locked")
+
+
 class TheUpdateButton(UnlockCase):
     def setUp(self):
         super().setUp()
